@@ -2,13 +2,26 @@
 import * as THREE from "./three.min.js";
 import { Filo, leggi, salva } from "./rete.js";
 import { Disegno, Tratto, MAX_PUNTI, mm, stanza } from "./tratti.js";
-import { PAROLE } from "./parole.js";
+import { COLORI } from "./squadre.js";
 import { chiediCodice } from "./gioco.js";
 
 const TINTE = ["#ffffff", "#ffd23f", "#ff8c42", "#f0413e", "#ff7ec8", "#a66bff", "#3f7cff", "#4fd8ff", "#3fce6a", "#9a6238"];
 const SPESSORI = [0.004, 0.009, 0.02];
-const COLORI = ["#ff7a59", "#35d0ba"];
 const LIVELLI = ["facili", "medie", "difficili"];
+
+// le parole stanno in parole.txt: una per riga, sotto [FACILI], [MEDIE], [DIFFICILI]
+const PAROLE = { facili: [], medie: [], difficili: [] };
+async function caricaParole() {
+  try {
+    const r = await fetch("parole.txt", { cache: "no-store" }); if (!r.ok) throw 0; let l = "facili";
+    for (let riga of (await r.text()).replace(/^\uFEFF/, "").split(/\r?\n/)) {
+      riga = riga.trim(); if (!riga || riga[0] === "#") continue;
+      const t = /^\[\s*(facili|medie|difficili)\s*\]$/i.exec(riga); if (t) l = t[1].toLowerCase(); else if (!PAROLE[l].includes(riga)) PAROLE[l].push(riga);
+    }
+  } catch {}
+  const scorta = { facili: ["sole", "casa", "albero"], medie: ["robot", "castello", "polpo"], difficili: ["eclissi", "sogno", "labirinto"] };
+  for (const l of LIVELLI) if (!PAROLE[l].length) PAROLE[l] = scorta[l];
+}
 
 // mazzo di parole: quelle già uscite non tornano finché non finiscono
 function pesca() {
@@ -52,9 +65,10 @@ export async function avvia(app, codice) {
   };
 
   // --- scena ---
+  await caricaParole();
   await document.fonts.load("600 40px Fredoka").catch(() => {});
   const render = new THREE.WebGLRenderer({ antialias: true }); render.xr.enabled = true; render.xr.setReferenceSpaceType("local-floor");
-  const scena = new THREE.Scene(), cam = new THREE.PerspectiveCamera(70, 1, 0.02, 40); stanza(scena);
+  const scena = new THREE.Scene(), cam = new THREE.PerspectiveCamera(70, 1, 0.02, 40), tingi = stanza(scena);
   const disegno = new Disegno(scena);
 
   // --- partita ---
@@ -62,10 +76,11 @@ export async function avvia(app, codice) {
   const filo = new Filo(codice, "visore", {
     stato: (s) => { rete = s; pagina(); if (s === "collegato") { filo.invia({ t: "clr" }); for (const t of disegno.tratti.values()) filo.invia(t.dati()); } },
     messaggio: (m) => {
-      if (m.t === "chiusa") {
+      if (m.t === "ricentra") posa = true;
+      else if (m.t === "chiusa") {
         filo.invia({ t: "rivela", n: m.n, parola: parola?.p ?? "?" }); parola = null; offerta = null; pulisci();
       } else if (m.t === "stato") {
-        const prima = S; S = m.S;
+        const prima = S; S = m.S; tingi(["pronto", "gioco", "esito"].includes(S.fase) ? COLORI[S.turno % S.n] : null);
         if (S.fase !== "gioco") { offerta = null; if (S.fase !== "esito") parola = null; fineTratto(); if (S.fase === "pronto" || S.fase === "attesa") if (disegno.tratti.size) pulisci(); }
         else if (S.punti != null && !parola) filo.invia({ t: "persa" });
         else if (S.punti == null && !parola && !offerta) offerta = pesca();
@@ -88,8 +103,8 @@ export async function avvia(app, codice) {
   function nuovoTratto(g) { const t = new Tratto({ id: seme + ++conta, g: g ?? seme + conta, c: TINTE[tinta], w: SPESSORI[spessore] }); disegno.metti(t); return t; }
   function iniziaTratto(p) { liscia.copy(p); attivo = nuovoTratto(); attivo.aggiungi(p.x, p.y, p.z); filo.invia(attivo.dati()); annulli.push({ tipo: "tratto", g: attivo.g }); }
   function continua(p, dt) {
-    liscia.lerp(p, 1 - Math.exp(-dt * 30)); const u = attivo.punti.at(-1);
-    if (liscia.distanceTo(u) < 0.004) return;
+    const corsa = liscia.distanceTo(p) / Math.max(dt, 0.001); liscia.lerp(p, 1 - Math.exp(-dt * Math.min(45, 14 + corsa * 40))); const u = attivo.punti.at(-1);
+    if (liscia.distanceTo(u) < 0.005) return;
     if (attivo.punti.length >= MAX_PUNTI) { const g = attivo.g; spedisci(); attivo = nuovoTratto(g); attivo.aggiungi(u.x, u.y, u.z); filo.invia(attivo.dati()); }
     attivo.aggiungi(liscia.x, liscia.y, liscia.z); coda.push(...mm(liscia));
   }
@@ -108,38 +123,75 @@ export async function avvia(app, codice) {
     const via = [...disegno.tratti.values()].filter((t) => colpiti.has(t.g)); via.forEach(togli); gesto.push(...via.map((t) => t.dati())); return true;
   }
 
+  // --- mani nude: sagoma semitrasparente con il bordo chiaro ---
+  const OSSA = ["wrist", "thumb-metacarpal", "thumb-phalanx-proximal", "thumb-phalanx-distal", "thumb-tip", ...["index", "middle", "ring", "pinky"].flatMap((d) => ["metacarpal", "phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"].map((o) => `${d}-finger-${o}`))];
+  const pelle = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    vertexShader: `#include <common>
+      #include <skinning_pars_vertex>
+      varying vec3 vN; varying vec3 vV;
+      void main() {
+        #include <beginnormal_vertex>
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <begin_vertex>
+        #include <skinning_vertex>
+        vec4 mv = modelViewMatrix * vec4(transformed, 1.0); vN = normalMatrix * objectNormal; vV = -mv.xyz; gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `varying vec3 vN; varying vec3 vV;
+      void main() {
+        float bordo = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2);
+        gl_FragColor = vec4(mix(vec3(0.10, 0.07, 0.19), vec3(0.93, 0.89, 1.0), bordo), mix(0.42, 0.95, bordo));
+        #include <colorspace_fragment>
+      }` });
+  const soloProfondita = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  async function vesti(m) {
+    const lato = m.lato; if (m.sagoma?.userData.lato === lato) return;
+    m.sagoma?.removeFromParent(); m.sagoma = null;
+    try {
+      const g = await new THREE.GLTFLoader().loadAsync(lato === "left" ? "mano-sinistra.glb" : "mano-destra.glb"); if (m.lato !== lato || m.sagoma) return;
+      const o = m.sagoma = g.scene.children[0], pezzi = []; o.userData.lato = lato; o.visible = false; o.traverse((x) => x.isSkinnedMesh && pezzi.push(x));
+      for (const x of pezzi) { // prima la profondità, poi il colore: così non si vedono le dita dietro alle dita
+        const dietro = new THREE.SkinnedMesh(x.geometry, soloProfondita); dietro.bind(x.skeleton, x.bindMatrix); dietro.position.copy(x.position); dietro.quaternion.copy(x.quaternion); dietro.scale.copy(x.scale); x.parent.add(dietro);
+        x.material = pelle; x.frustumCulled = dietro.frustumCulled = false; dietro.renderOrder = 4; x.renderOrder = 5;
+      }
+      m.dita.add(o); m.ossa = OSSA.map((n) => [n, o.getObjectByName(n)]).filter((c) => c[1]);
+    } catch (e) { console.warn("Sagoma della mano non caricata", e); }
+  }
+
   // --- controller ---
   const mani = [0, 1].map((i) => {
     const raggio = render.xr.getController(i), m = { raggio, lato: null, input: null, premuto: false, su: {}, dita: render.xr.getHand(i) }; scena.add(raggio, m.dita);
-    // mano nuda: una pallina per ogni articolazione
-    m.palline = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshLambertMaterial({ color: "#d9cff2" }), 25); m.palline.frustumCulled = false; m.palline.visible = false; scena.add(m.palline);
+
     const penna = new THREE.Group(), asta = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.006, 0.12, 12), new THREE.MeshLambertMaterial({ color: "#fff1dc" }));
     m.asta = asta; m.punta = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial()); asta.rotation.x = Math.PI / 2; asta.position.z = -0.005; m.punta.position.z = -0.07; penna.add(asta, m.punta); raggio.add(penna); m.penna = penna;
     m.linea = new THREE.Mesh(new THREE.CylinderGeometry(0.0015, 0.0015, 1, 6).rotateX(Math.PI / 2).translate(0, 0, -0.5), new THREE.MeshBasicMaterial({ color: "#fff1dc", transparent: true, opacity: 0.6 })); raggio.add(m.linea);
-    raggio.addEventListener("connected", (e) => { m.input = e.data; m.lato = e.data.handedness === "none" ? (i ? "left" : "right") : e.data.handedness; });
-    raggio.addEventListener("disconnected", () => { m.input = null; if (m.lato === destra) fineTratto(); m.lato = null; m.premuto = false; m.palline.visible = false; });
+    raggio.addEventListener("connected", (e) => { m.input = e.data; m.lato = e.data.handedness === "none" ? (i ? "left" : "right") : e.data.handedness; if (e.data.hand) vesti(m); });
+    raggio.addEventListener("disconnected", () => { m.input = null; if (m.lato === destra) fineTratto(); m.lato = null; m.premuto = false; if (m.sagoma) m.sagoma.visible = false; });
     return m;
   });
   const vibra = (m, f = 0.4, ms = 30) => m.input?.gamepad?.hapticActuators?.[0]?.pulse?.(f, ms);
 
   // --- dita: pollice e indice uniti valgono come il grilletto ---
-  const M = new THREE.Matrix4(), V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), aMani = () => mani.some((m) => m.input?.hand);
+  const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), aMani = () => mani.some((m) => m.input?.hand);
   const punto = (m, nome, v) => { const j = m.dita.joints[nome]; return j?.visible ? v.setFromMatrixPosition(j.matrixWorld) : null; };
   function leggiDita(m) {
-    m.dita.updateWorldMatrix(true, true); let i = 0;
-    for (const j of Object.values(m.dita.joints)) if (j.visible && i < 25) { V1.setFromMatrixPosition(j.matrixWorld); const r = Math.min(0.011, Math.max(0.005, (j.jointRadius || 0.008) * 0.8)); m.palline.setMatrixAt(i++, M.makeScale(r, r, r).setPosition(V1)); }
-    m.palline.count = i; m.palline.visible = i > 0; m.palline.instanceMatrix.needsUpdate = true;
+    if (m.sagoma) {
+      m.sagoma.visible = !!m.dita.joints.wrist?.visible;
+      for (const [n, o] of m.ossa || []) { const j = m.dita.joints[n]; if (j?.visible) { o.position.copy(j.position); o.quaternion.copy(j.quaternion); } }
+    }
+    m.dita.updateWorldMatrix(true, true);
     const a = punto(m, "thumb-tip", V1), b = punto(m, "index-finger-tip", V2); m.viste = !!(a && b);
     if (m.viste) { m.stretta = a.distanceTo(b); (m.presa ??= new THREE.Vector3()).copy(a).lerp(b, 0.5); (m.indice ??= new THREE.Vector3()).copy(b); }
   }
 
   // --- pannelli ---
-  const tavolozza = new Pannello(0.2, 0.25, 640, 800), grande = new Pannello(1.2, 0.68, 1200, 680); scena.add(grande.mesh); scena.add(tavolozza.mesh);
+  const mini = new Pannello(0.13, 0.05, 416, 160), tavolozza = new Pannello(0.2, 0.25, 640, 800), grande = new Pannello(1.2, 0.68, 1200, 680); scena.add(grande.mesh); scena.add(tavolozza.mesh); scena.add(mini.mesh);
+  const disegnaMini = () => mini.disegna("m", () => { const su = mini.tasto("r", 0, 0, 416, 160, () => { posa = true; }); mini.riquadro(0, 0, 416, 160, 44, su ? "#fff1dc" : "#54447f"); mini.scritta("Ricentra", 208, 84, 64, su ? "#1f1733" : "#fff1dc"); });
   const tempo = () => { const s = Math.ceil((S?.resta || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   function disegnaTavolozza() {
     const p = tavolozza, sec = Math.ceil((S?.resta || 0) / 1000);
-    p.disegna([parola?.p, tempo(), tinta, spessore, gomma, S?.pausa, rete].join(), () => {
-      p.riquadro(0, 0, 640, 800, 48, "#3a2d5c");
+    p.disegna([parola?.p, tempo(), tinta, spessore, gomma, S?.pausa, rete, S?.turno].join(), () => {
+      p.riquadro(0, 0, 640, 800, 48, COLORI[S.turno % S.n]); p.riquadro(8, 8, 624, 784, 41, "#3a2d5c");
       p.scritta(parola?.p ?? "", 320, 72, 72, "#fff1dc", 600, 580);
       p.scritta(rete !== "collegato" ? "TV scollegata" : S?.pausa ? "In pausa" : `${tempo()}  ·  ${parola?.punti ?? 0} ${parola?.punti === 1 ? "punto" : "punti"}`, 320, 145, 40, sec <= 10 ? "#ffd23f" : "#cfc3ea", 500);
       TINTE.forEach((c, i) => {
@@ -159,14 +211,14 @@ export async function avvia(app, codice) {
     });
   }
   function disegnaGrande() {
-    const p = grande, a = S ? S.turno % 2 : 0, nome = S?.squadre[a].nome, k = COLORI[a];
-    const base = (t, s) => { p.riquadro(0, 0, 1200, 680, 60, "#3a2d5c"); p.scritta(t, 600, 120, 84, "#fff1dc", 600, 1100); if (s) p.scritta(s, 600, 215, 46, "#cfc3ea", 500, 1100); };
+    const p = grande, a = S ? S.turno % S.n : 0, nome = S?.squadre[a].nome, k = COLORI[a];
+    const base = (t, s) => { p.riquadro(0, 0, 1200, 680, 60, S && S.fase !== "attesa" && S.fase !== "finale" ? k : "#54447f"); p.riquadro(12, 12, 1176, 656, 50, "#3a2d5c"); p.scritta(t, 600, 120, 84, "#fff1dc", 600, 1100); if (s) p.scritta(s, 600, 215, 46, "#cfc3ea", 500, 1100); };
     const modo = rete !== "collegato" ? "rete" : !S || S.fase === "attesa" ? "attesa" : S.fase === "gioco" ? (offerta ? "scelta" : "") : S.fase;
     grande.mesh.visible = !!modo && !(modo === "rete" && parola); if (!grande.mesh.visible) return;
     p.disegna([modo, nome, offerta, S?.iniziato && tempo(), aMani()].join(), () => {
       if (modo === "rete") base("Mi ricollego alla TV…", "Resta con il visore acceso, ci penso io.");
       if (modo === "attesa") base("Tutto pronto", "Premete «Inizia» sul telefono.");
-      if (modo === "esito") base("Tempo scaduto!", "Togli il visore e passalo all'altra squadra.");
+      if (modo === "esito") base({ ok: "Indovinata!", passa: "Turno finito" }[S.motivo] || "Tempo scaduto!", "Togli il visore e passalo all'altra squadra.");
       if (modo === "finale") base("Partita finita", "Il risultato è sulla TV.");
       if (modo === "pronto") {
         base(`Tocca a ${nome}`, aMani() ? "Punta il pulsante con la mano e unisci pollice e indice." : "Le parole le vedi solo tu. Punta il pulsante e premi il grilletto.");
@@ -188,11 +240,16 @@ export async function avvia(app, codice) {
 
   // --- ciclo ---
   const ray = new THREE.Raycaster(), P = new THREE.Vector3(), O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), testa = new THREE.Vector3(), testaQ = new THREE.Quaternion(), E = new THREE.Euler(-0.55, 0, 0), QT = new THREE.Quaternion().setFromEuler(E);
-  let prima = 0, inviato = 0, gesto = null, toccato = false;
+  let prima = 0, inviato = 0, gesto = null, toccato = false, ultimoPan = null, fuori = 0;
   render.setAnimationLoop((ora) => {
     if (!render.xr.isPresenting) return;
     const dt = Math.min(0.1, (ora - prima) / 1000); prima = ora;
     const xc = render.xr.getCamera(); xc.getWorldPosition(testa); xc.getWorldQuaternion(testaQ);
+    // se la finestra resta fuori dalla vista (visore tolto e rimesso), torna davanti da sola
+    if (grande.mesh.visible) {
+      D.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(); V1.copy(grande.mesh.position).sub(testa).setY(0); const lontana = V1.length();
+      fuori = D.dot(V1.normalize()) < 0.55 || lontana > 2.3 || lontana < 0.5 || Math.abs(grande.mesh.position.y - testa.y) > 0.7 ? fuori + dt : 0; if (fuori > 1.5) { posa = true; fuori = 0; }
+    }
     if (posa && testa.lengthSq() > 0.01) { // il pannello grande compare davanti agli occhi
       posa = false; D.set(0, 0, -1).applyQuaternion(testaQ).setY(0); if (D.lengthSq() < 0.01) D.set(0, 0, -1); D.normalize();
       grande.mesh.position.copy(testa).addScaledVector(D, 1.25); grande.mesh.position.y = Math.max(0.8, testa.y - 0.08); grande.mesh.lookAt(testa.x, grande.mesh.position.y, testa.z);
@@ -200,29 +257,37 @@ export async function avvia(app, codice) {
     const penna = mani.find((m) => m.input && m.lato === destra) || mani.find((m) => m.input), altra = mani.find((m) => m.input && m !== penna);
     const disegna = puoDisegnare(); for (const m of mani) if (m.input?.hand) leggiDita(m);
     tavolozza.mesh.visible = !!altra && !!parola;
-    if (altra?.input.hand) { // sopra il polso, sempre girata verso gli occhi
-      const w = punto(altra, "wrist", P); if (w) { tavolozza.mesh.position.lerp(V1.copy(w).setY(w.y + 0.24), tavolozza.mesh.position.distanceTo(V1) > 0.4 ? 1 : 1 - Math.exp(-dt * 12)); tavolozza.mesh.lookAt(testa); tavolozza.mesh.updateMatrixWorld(); }
-    } else if (altra) { altra.raggio.getWorldPosition(P); altra.raggio.getWorldQuaternion(Q); tavolozza.mesh.position.set(0, 0.13, -0.05).applyQuaternion(Q).add(P); tavolozza.mesh.quaternion.copy(Q).multiply(QT); tavolozza.mesh.updateMatrixWorld(); }
+    mini.mesh.visible = !!altra && !parola && grande.mesh.visible;
+    const pan = mini.mesh.visible ? mini : tavolozza, cambiato = pan !== ultimoPan; ultimoPan = pan;
+    if (altra?.input.hand) { // accanto al palmo, verso l'interno, e un po' più lontana dagli occhi della mano
+      const w = punto(altra, "middle-finger-metacarpal", P) || punto(altra, "wrist", P);
+      if (w) {
+        D.copy(w).sub(testa).setY(0).normalize(); V2.set(-D.z, 0, D.x).multiplyScalar(altra.lato === "left" ? 1 : -1); // V2: verso il centro del corpo
+        V1.copy(w).addScaledVector(V2, pan === mini ? 0.155 : 0.185).addScaledVector(D, 0.06); V1.y += pan === mini ? 0.05 : 0.04;
+        pan.mesh.position.lerp(V1, cambiato || pan.mesh.position.distanceTo(V1) > 0.4 ? 1 : 1 - Math.exp(-dt * 12)); pan.mesh.lookAt(testa); pan.mesh.updateMatrixWorld();
+      }
+    } else if (altra) { altra.raggio.getWorldPosition(P); altra.raggio.getWorldQuaternion(Q); pan.mesh.position.set(0, pan === mini ? 0.06 : 0.1, -0.12).applyQuaternion(Q).add(P); pan.mesh.quaternion.copy(Q).multiply(QT); pan.mesh.updateMatrixWorld(); }
     for (const m of mani) { m.penna.visible = m === penna; m.asta.visible = !m.input?.hand; m.linea.visible = false; }
-    disegnaGrande(); if (tavolozza.mesh.visible) disegnaTavolozza();
+    disegnaGrande(); if (tavolozza.mesh.visible) disegnaTavolozza(); if (mini.mesh.visible) disegnaMini();
     if (penna) {
       penna.raggio.updateWorldMatrix(true, true); penna.raggio.getWorldPosition(O); penna.raggio.getWorldQuaternion(Q); D.set(0, 0, -1).applyQuaternion(Q); ray.set(O, D);
       const r = gomma ? 0.02 : Math.max(0.006, SPESSORI[spessore]); penna.punta.scale.setScalar(r); penna.punta.material.color.set(gomma ? "#fff1dc" : TINTE[tinta]);
       const mano = !!penna.input.hand; let tasto = null, pann = null, vicino = false;
       if (!mano) penna.punta.position.set(0, 0, -0.07);
       else if (penna.viste) { penna.punta.position.copy(penna.raggio.worldToLocal(P.copy(penna.presa))); penna.punta.updateWorldMatrix(false, false); }
+      const LX = pan === mini ? 0.13 : 0.2, LY = pan === mini ? 0.05 : 0.25;
       // con le dita la tavolozza si tocca con la punta dell'indice
-      if (mano && penna.viste && !attivo && !gesto && tavolozza.mesh.visible) {
-        const q = tavolozza.mesh.worldToLocal(V1.copy(penna.indice)), dentro = Math.abs(q.x) < 0.115 && Math.abs(q.y) < 0.14 && Math.abs(q.z) < 0.07;
-        if (dentro) { vicino = true; pann = tavolozza; tasto = tavolozza.trova({ x: q.x / 0.2 + 0.5, y: q.y / 0.25 + 0.5 });
+      if (mano && penna.viste && !attivo && !gesto && pan.mesh.visible) {
+        const q = pan.mesh.worldToLocal(V1.copy(penna.indice)), dentro = Math.abs(q.x) < LX / 2 + 0.015 && Math.abs(q.y) < LY / 2 + 0.015 && Math.abs(q.z) < 0.07;
+        if (dentro) { vicino = true; pann = pan; tasto = pan.trova({ x: q.x / LX + 0.5, y: q.y / LY + 0.5 });
           if (q.z < 0.008 && !toccato) { toccato = true; tasto?.azione(); } }
         if (!dentro || q.z > 0.02) toccato = false;
       }
-      if (!attivo && !gesto) for (const p of [tavolozza, grande]) {
-        if (!p.mesh.visible || pann || (mano && p === tavolozza)) continue; ray.far = p === tavolozza ? 0.45 : 6; const h = ray.intersectObject(p.mesh)[0];
+      if (!attivo && !gesto) for (const p of [tavolozza, mini, grande]) {
+        if (!p.mesh.visible || pann || (mano && p !== grande)) continue; ray.far = p === grande ? 6 : 0.45; const h = ray.intersectObject(p.mesh)[0];
         if (h) { pann = p; tasto = p.trova(h.uv); penna.linea.visible = true; penna.linea.scale.z = h.distance; }
       }
-      for (const p of [tavolozza, grande]) { const id = p === pann ? tasto?.id ?? null : null; if (id !== p.sopra) { p.sopra = id; if (id) vibra(penna, 0.15, 12); } }
+      for (const p of [tavolozza, mini, grande]) { const id = p === pann ? tasto?.id ?? null : null; if (id !== p.sopra) { p.sopra = id; if (id) vibra(penna, 0.15, 12); } }
       const b = mano ? [] : penna.input.gamepad?.buttons || [], g = !mano ? b[0]?.value || 0 : !penna.viste ? 0 : penna.stretta < 0.016 ? 1 : penna.stretta < 0.03 ? 0.35 : 0, era = penna.premuto; penna.premuto = era ? g > 0.25 : g > 0.45;
       penna.punta.getWorldPosition(P);
       if (penna.premuto && !era) {
@@ -251,6 +316,7 @@ export async function avvia(app, codice) {
     if (c === "vr") try {
       const s = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "bounded-floor", "hand-tracking"] });
       s.addEventListener("end", () => { fineTratto(); gesto = null; pagina(); }); await render.xr.setSession(s); posa = true;
+      s.addEventListener("visibilitychange", () => { if (s.visibilityState === "visible") posa = true; }); render.xr.getReferenceSpace()?.addEventListener("reset", () => { posa = true; });
     } catch (err) { app.querySelector("p").textContent = "Non riesco ad aprire la VR: " + err.message; }
   };
   pagina();

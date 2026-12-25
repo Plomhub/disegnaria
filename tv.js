@@ -3,10 +3,11 @@ import * as THREE from "./three.min.js";
 import qrcode from "./qrcode.js";
 import { Centro, leggi, salva } from "./rete.js";
 import { Disegno, stanza } from "./tratti.js";
+import { COLORI, NOMI } from "./squadre.js";
 
-const COLORI = ["#ff7a59", "#35d0ba"];
 const testo = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const nuova = (v) => ({ fase: "attesa", squadre: [{ nome: v?.squadre[0].nome || "Squadra Corallo", punti: 0 }, { nome: v?.squadre[1].nome || "Squadra Turchese", punti: 0 }],
+const nuova = (v) => ({ fase: "attesa", n: v?.n || 2, modo: v?.modo ?? 1, motivo: "",
+  squadre: NOMI.map((nome, i) => ({ nome: v?.squadre[i]?.nome || nome, punti: 0 })),
   turno: 0, durata: v?.durata || 90, turni: v?.turni || 3, resta: 0, pausa: false, iniziato: false, punti: null, parole: [] });
 
 export function avvia(app) {
@@ -32,10 +33,11 @@ export function avvia(app) {
     tic: () => nota(880, 0, 0.07, 0.1), fine: () => [392, 330, 262, 196].forEach((f, i) => nota(f, i * 0.16, 0.45)), via: () => [440, 660].forEach((f, i) => nota(f, i * 0.12, 0.2)) };
 
   // --- partita ---
-  const salvata = leggi("partita");
+  const salvata = leggi("partita2");
   let S = salvata && Date.now() - salvata.quando < 3 * 3600e3 ? { ...salvata.S, pausa: salvata.S.iniziato } : nuova();
   let ultimo = Date.now(), ticPrima = 99;
-  const sq = () => S.turno % 2;
+  const sq = () => S.turno % S.n, inGioco = () => S.squadre.slice(0, S.n);
+  // modo 1: più disegni finché c'è tempo; modo 0: un disegno per turno
   const mostraLampo = (html, c) => { lampo.innerHTML = html; lampo.style.setProperty("--c", c); lampo.classList.remove("vai"); void lampo.offsetWidth; lampo.classList.add("vai"); };
 
   const centro = new Centro({
@@ -46,13 +48,14 @@ export function avvia(app) {
   });
   function stato() {
     const m = { t: "stato", S, visore: centro.quanti("visore") > 0 };
-    centro.invia(m); salva("partita", { S, quando: Date.now() }); disegnaSopra();
+    centro.invia(m); salva("partita2", { S, quando: Date.now() }); disegnaSopra();
   }
   function chiudiParola(ok) {
     if (S.punti == null) return;
     const n = S.parole.length; S.parole.push({ punti: S.punti, ok, parola: null });
     if (ok) S.squadre[sq()].punti += S.punti;
     S.punti = null; centro.invia({ t: "chiusa", n }, "visore");
+    if (!S.modo) { S.fase = "esito"; S.iniziato = false; S.motivo = ok ? "ok" : "passa"; }
   }
   function comando({ c, ...m }) {
     if (c === "vista") { vista.manuale = !m.auto; if (!m.auto) { vista.giro += m.dx * 0.008; vista.alto = Math.max(-0.25, Math.min(1.35, vista.alto + m.dy * 0.006)); } return; }
@@ -60,13 +63,16 @@ export function avvia(app) {
     else if (c === "opzioni" && S.fase === "attesa") {
       if ([60, 90, 120].includes(m.durata)) S.durata = m.durata;
       if ([2, 3, 5].includes(m.turni)) S.turni = m.turni;
-      if (m.nome != null) S.squadre[m.i ? 1 : 0].nome = String(m.nome).trim().slice(0, 16) || (m.i ? "Squadra Turchese" : "Squadra Corallo");
+      if ([2, 3, 4].includes(m.n)) S.n = m.n;
+      if ([0, 1].includes(m.modo)) S.modo = m.modo;
+      if (m.nome != null && S.squadre[m.i]) S.squadre[m.i].nome = String(m.nome).trim().slice(0, 16) || NOMI[m.i];
     }
     else if (c === "ok" && S.punti != null) { chiudiParola(true); suoni.ok(); }
     else if (c === "passa" && S.punti != null) { chiudiParola(false); suoni.passa(); }
     else if (c === "pausa" && S.fase === "gioco" && S.iniziato) S.pausa = !S.pausa;
-    else if (c === "avanti" && S.fase === "esito") { S.turno++; S.parole = []; S.fase = S.turno >= S.turni * 2 ? "finale" : "pronto"; if (S.fase === "finale") suoni.ok(); }
-    else if (c === "punto") { const s = S.squadre[m.i ? 1 : 0]; s.punti = Math.max(0, s.punti + (m.d > 0 ? 1 : -1)); }
+    else if (c === "avanti" && S.fase === "esito") { S.turno++; S.parole = []; S.fase = S.turno >= S.turni * S.n ? "finale" : "pronto"; if (S.fase === "finale") suoni.ok(); }
+    else if (c === "punto") { const s = S.squadre[m.i]; if (s) s.punti = Math.max(0, s.punti + (m.d > 0 ? 1 : -1)); }
+    else if (c === "ricentra") return centro.invia({ t: "ricentra" }, "visore");
     else if (c === "nuova") { S = nuova(S); disegno.vuota(); }
     stato();
   }
@@ -92,7 +98,7 @@ export function avvia(app) {
     const sec = Math.ceil(S.resta / 1000);
     if (sec !== ticPrima) {
       ticPrima = sec; if (sec <= 10 && sec > 0) suoni.tic();
-      if (!sec) { chiudiParola(false); S.fase = "esito"; S.iniziato = false; suoni.fine(); }
+      if (!sec) { chiudiParola(false); S.fase = "esito"; S.iniziato = false; S.motivo = "tempo"; suoni.fine(); }
       stato();
     }
   }, 100);
@@ -103,10 +109,10 @@ export function avvia(app) {
   });
 
   // --- scritte ---
-  let ultimoHtml = "";
+  let ultimoHtml = "", tingi, mat;
   function disegnaSopra() {
     const v = centro.quanti("visore"), t = centro.quanti("tel"), a = sq(), nome = testo(S.squadre[a].nome);
-    const punti = S.squadre.map((s, i) => `<div class="squadra ${S.fase !== "finale" && i === a ? "attiva" : ""}" style="--c:${COLORI[i]}"><span>${testo(s.nome)}</span><b>${s.punti}</b></div>`);
+    const punti = inGioco().map((s, i) => `<div class="squadra ${S.fase !== "finale" && i === a ? "attiva" : ""}" style="--c:${COLORI[i]}"><span>${testo(s.nome)}</span><b>${s.punti}</b></div>`);
     let h = "";
     if (S.fase === "attesa") {
       const url = location.href.split("#")[0] + "#tel=" + centro.codice;
@@ -114,38 +120,41 @@ export function avvia(app) {
       h = `<section class="ingresso"><div class="passi"><h1>Disegnaria</h1>
         <ol><li class="${t ? "fatto" : ""}"><b>${t ? "Telefono collegato" : "Inquadra il QR con il telefono"}</b><span>Diventa il telecomando, da usare sul divano.</span></li>
         <li class="${v ? "fatto" : ""}"><b>${v ? "Visore collegato" : "Nel browser del visore apri"}</b><span>${v ? "Premi «Entra in VR» e indossalo." : `<i>${testo((location.host + location.pathname).replace(/index\.html$/, "").replace(/\/$/, ""))}</i> e inserisci il codice.`}</span></li>
-        <li><b>Premi «Inizia» sul telefono</b><span>${testo(S.squadre[0].nome)} contro ${testo(S.squadre[1].nome)}, ${S.turni} turni a testa da ${S.durata} secondi.</span></li></ol></div>
+        <li><b>Premi «Inizia» sul telefono</b><span>${S.n} squadre, ${S.turni} turni a testa da ${S.durata} secondi. ${S.modo ? "Più disegni per turno." : "Un disegno per turno."}</span></li></ol></div>
         <div class="aggancio">${centro.pronto ? `<div class="qr">${qr.createSvgTag({ cellSize: 8, margin: 16, scalable: true })}</div><p>Codice</p><strong>${centro.codice}</strong>` : `<p>Mi collego a internet…</p>`}</div></section>`;
     } else {
       const sec = Math.ceil((S.iniziato || S.fase === "gioco" ? S.resta : 0) / 1000);
       const tempo = S.fase === "gioco" ? `<div class="tempo ${sec <= 10 && S.iniziato ? "poco" : ""}">${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}</div>` : "";
-      h = `<header>${punti[0]}${tempo}${punti[1]}</header>`;
-      if (S.fase === "pronto") h += `<section class="annuncio" style="--c:${COLORI[a]}"><small>Turno ${Math.floor(S.turno / 2) + 1} di ${S.turni}</small><h2>Tocca a ${nome}</h2><p>${v ? "Chi disegna indossa il visore e preme «Sono pronto»." : "Il visore non è collegato."}</p></section>`;
+      const meta = Math.ceil(S.n / 2);
+      h = `<header class="${S.n > 2 ? "tante" : ""}"><div>${punti.slice(0, meta).join("")}</div>${tempo || "<i></i>"}<div>${punti.slice(meta).join("")}</div></header>${S.fase === "gioco" ? `<div class="cornice"></div>` : ""}`;
+      if (S.fase === "pronto") h += `<section class="annuncio" style="--c:${COLORI[a]}"><small>Turno ${Math.floor(S.turno / S.n) + 1} di ${S.turni}</small><h2>Tocca a ${nome}</h2><p>${v ? "Chi disegna indossa il visore e preme «Sono pronto»." : "Il visore non è collegato."}</p></section>`;
       if (S.fase === "gioco") {
         const avviso = !v ? "Visore scollegato, lo sto aspettando" : S.pausa ? "In pausa" : S.punti == null ? `${nome}: sta scegliendo la parola` : `Parola da ${S.punti} ${S.punti === 1 ? "punto" : "punti"}`;
         h += `<footer>${avviso}</footer>`;
       }
       if (S.fase === "esito") {
         const tot = S.parole.reduce((s, p) => s + (p.ok ? p.punti : 0), 0);
-        h += `<section class="annuncio" style="--c:${COLORI[a]}"><small>Tempo scaduto</small><h2>${nome}: +${tot}</h2><ul>${S.parole.map((p) => `<li class="${p.ok ? "si" : "no"}">${testo(p.parola ?? "…")}<i>${p.ok ? "+" + p.punti : "0"}</i></li>`).join("")}</ul></section>`;
+        h += `<section class="annuncio" style="--c:${COLORI[a]}"><small>${{ ok: "Indovinata!", passa: "Non indovinata" }[S.motivo] || "Tempo scaduto"}</small><h2>${nome}: +${tot}</h2><ul>${S.parole.map((p) => `<li class="${p.ok ? "si" : "no"}">${testo(p.parola ?? "…")}<i>${p.ok ? "+" + p.punti : "0"}</i></li>`).join("")}</ul></section>`;
       }
       if (S.fase === "finale") {
-        const [x, y] = S.squadre.map((s) => s.punti), w = x === y ? -1 : x > y ? 0 : 1;
-        h += `<section class="annuncio" style="--c:${w < 0 ? "#fff1dc" : COLORI[w]}"><small>Fine partita</small><h2>${w < 0 ? "Pareggio!" : `Vince ${testo(S.squadre[w].nome)}!`}</h2><p>${x} a ${y}</p></section>`;
+        const max = Math.max(...inGioco().map((s) => s.punti)), prime = inGioco().filter((s) => s.punti === max), w = prime.length > 1 ? -1 : S.squadre.indexOf(prime[0]);
+        const classifica = inGioco().map((s, i) => ({ ...s, i })).sort((x, y) => y.punti - x.punti);
+        h += `<section class="annuncio" style="--c:${w < 0 ? "#fff1dc" : COLORI[w]}"><small>Fine partita</small><h2>${w < 0 ? "Pareggio!" : `Vince ${testo(S.squadre[w].nome)}!`}</h2>${w < 0 && S.n > 2 ? `<p>${prime.map((s) => testo(s.nome)).join(" e ")}</p>` : ""}<ul>${classifica.map((s) => `<li class="si" style="--c:${COLORI[s.i]}">${testo(s.nome)}<i>${s.punti}</i></li>`).join("")}</ul></section>`;
       }
     }
     if (h !== ultimoHtml) sopra.innerHTML = ultimoHtml = h;
-    app.dataset.fase = S.fase;
+    app.dataset.fase = S.fase; const vivo = ["pronto", "gioco", "esito"].includes(S.fase);
+    app.style.setProperty("--c", vivo ? COLORI[a] : "#ffd23f"); tingi?.(vivo ? COLORI[a] : null); if (vivo) mat?.color.set("#d9cff2").lerp(new THREE.Color(COLORI[a]), 0.6);
   }
 
   // --- disegno 3D ---
   const render = new THREE.WebGLRenderer({ canvas: app.querySelector("#tela"), antialias: true });
-  const scena = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, 1, 0.05, 40); stanza(scena);
+  const scena = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, 1, 0.05, 40); tingi = stanza(scena);
   const disegno = new Disegno(scena);
   const misura = () => { render.setPixelRatio(Math.min(devicePixelRatio, 2)); render.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
   addEventListener("resize", misura); misura();
   // sagoma di chi disegna
-  const mat = new THREE.MeshLambertMaterial({ color: "#d9cff2", transparent: true, opacity: 0.35, depthWrite: false });
+  mat = new THREE.MeshLambertMaterial({ color: "#d9cff2", transparent: true, opacity: 0.35, depthWrite: false });
   const testa = new THREE.Group(), viso = new THREE.Mesh(new THREE.SphereGeometry(0.105, 20, 14), mat), masc = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.095, 0.08), mat);
   masc.position.set(0, 0.01, -0.1); testa.add(viso, masc);
   const penna = new THREE.Group(), asta = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.007, 0.13, 10), new THREE.MeshLambertMaterial({ color: "#fff1dc" })), punta = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 8), new THREE.MeshBasicMaterial());
