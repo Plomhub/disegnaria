@@ -29,16 +29,20 @@ export class Centro {
       c.on("data", (m) => { c.visto = Date.now(); if (m.t === "ping") c.send({ t: "pong" }); else if (this.linee.has(c)) this.messaggio(m, c); });
       c.on("close", () => this.togli(c)); c.on("error", () => this.togli(c));
     });
-    peer.on("disconnected", () => { if (peer === this.peer && !peer.destroyed) setTimeout(() => { if (peer.disconnected && !peer.destroyed) peer.reconnect(); }, 2000); });
     peer.on("error", (e) => {
       if (peer !== this.peer || this.pronto) return;
       peer.destroy();
-      if (e.type === "unavailable-id" && ++this.prove > 3) { this.codice = nuovoCodice(); this.prove = 0; }
+      if (e.type === "unavailable-id" && ++this.prove > 12) { this.codice = nuovoCodice(); this.prove = 0; }
       setTimeout(() => this.apri(), 2000); this.cambio();
     });
   }
   togli(c) { if (this.linee.delete(c)) { try { c.close(); } catch {} this.cambio(); } }
-  controlla() { for (const c of [...this.linee]) if (Date.now() - c.visto > 9000) this.togli(c); }
+  controlla() {
+    // il servizio che presenta i dispositivi può cadere anche se quelli già collegati restano: si insiste finché non torna
+    if (this.pronto && this.peer.destroyed) { this.pronto = false; this.apri(); this.cambio(); }
+    else if (this.pronto && this.peer.disconnected) { try { this.peer.reconnect(); } catch {} }
+    for (const c of [...this.linee]) if (Date.now() - c.visto > 9000) this.togli(c);
+  }
   quanti(ruolo) { return [...this.linee].filter((c) => c.ruolo === ruolo).length; }
   invia(m, ruolo) { for (const c of this.linee) if (c.open && (!ruolo || c.ruolo === ruolo)) c.send(m); }
 }

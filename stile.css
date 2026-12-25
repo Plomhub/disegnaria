@@ -47,6 +47,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--giallo); ou
 .ingresso li i { font-style: normal; font-weight: 600; color: var(--giallo); overflow-wrap: anywhere; }
 .aggancio { text-align: center; } .aggancio p { font-size: 3.2vh; color: var(--tenue); margin-top: 2.5vh; } .aggancio strong { font-size: 15vh; line-height: 1; font-weight: 600; letter-spacing: .06em; color: var(--giallo); }
 .qr { width: 42vh; margin: auto; background: #fff; border-radius: 3vh; overflow: hidden; } .qr svg { display: block; width: 100%; height: auto; }
+.angolo { position: absolute; left: 2.4vh; bottom: 2.4vh; font-size: 2.4vh; color: var(--tenue); } .angolo b { color: var(--giallo); font-weight: 600; letter-spacing: .05em; }
+.angolo.senza { display: flex; gap: 2vh; align-items: center; background: var(--piano); border-radius: 3vh; padding: 1.6vh 2.6vh 1.6vh 1.6vh; color: var(--carta); font-size: 2.7vh; line-height: 1.3; } .angolo .qr { width: 24vh; border-radius: 2vh; margin: 0; }
 #lampo { display: grid; place-content: center; justify-items: center; text-align: center; opacity: 0; color: var(--c); }
 #lampo small { font-size: 5vh; color: var(--carta); } #lampo strong { font-size: 17vh; line-height: 1; font-weight: 600; } #lampo em { font-style: normal; font-size: 10vh; }
 #lampo.vai { animation: lampo 2.4s ease-out; }

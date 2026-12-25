@@ -123,10 +123,8 @@ export function avvia(app) {
   function disegnaSopra() {
     const v = centro.quanti("visore"), t = centro.quanti("tel"), a = sq(), nome = testo(S.squadre[a].nome);
     const punti = inGioco().map((s, i) => `<div class="squadra ${S.fase !== "finale" && i === a ? "attiva" : ""}" style="--c:${COLORI[i]}"><span>${testo(s.nome)}</span><b>${s.punti}</b></div>`);
-    let h = "";
+    let h = ""; const qr = qrcode(0, "M"); qr.addData(location.href.split("#")[0] + "#tel=" + centro.codice); qr.make();
     if (S.fase === "attesa") {
-      const url = location.href.split("#")[0] + "#tel=" + centro.codice;
-      const qr = qrcode(0, "M"); qr.addData(url); qr.make();
       h = `<section class="ingresso"><div class="passi"><h1>Disegnaria</h1>
         <ol><li class="${t ? "fatto" : ""}"><b>${t ? "Telefono collegato" : "Inquadra il QR con il telefono"}</b><span>Diventa il telecomando, da usare sul divano.</span></li>
         <li class="${v ? "fatto" : ""}"><b>${v ? "Visore collegato" : "Nel browser del visore apri"}</b><span>${v ? "Premi «Entra in VR» e indossalo." : `<i>${testo((location.host + location.pathname).replace(/index\.html$/, "").replace(/\/$/, ""))}</i> e inserisci il codice.`}</span></li>
@@ -152,6 +150,8 @@ export function avvia(app) {
         h += `<section class="annuncio" style="--c:${w < 0 ? "#fff1dc" : COLORI[w]}"><small>Fine partita</small><h2>${w < 0 ? "Pareggio!" : `Vince ${testo(S.squadre[w].nome)}!`}</h2>${w < 0 && S.n > 2 ? `<p>${prime.map((s) => testo(s.nome)).join(" e ")}</p>` : ""}<ul>${classifica.map((s) => `<li class="si" style="--c:${COLORI[s.i]}">${testo(s.nome)}<i>${s.punti}</i></li>`).join("")}</ul></section>`;
       }
     }
+    // a partita iniziata il codice resta nell'angolo; se non c'è nessun telefono torna anche il QR
+    if (S.fase !== "attesa" && centro.pronto) h += t ? `<div class="angolo">Codice <b>${centro.codice}</b></div>` : `<div class="angolo senza"><div class="qr">${qr.createSvgTag({ cellSize: 8, margin: 16, scalable: true })}</div><div>Telefono scollegato.<br>Inquadra il QR<br>per riprendere.<br>Codice <b>${centro.codice}</b></div></div>`;
     if (h !== ultimoHtml) sopra.innerHTML = ultimoHtml = h;
     app.dataset.fase = S.fase; const vivo = ["pronto", "gioco", "esito"].includes(S.fase);
     app.style.setProperty("--c", vivo ? COLORI[a] : "#ffd23f"); tingi?.(vivo ? COLORI[a] : null); if (vivo) mat?.color.set("#d9cff2").lerp(new THREE.Color(COLORI[a]), 0.6);

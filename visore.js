@@ -211,6 +211,33 @@ export async function avvia(app, codice) {
     }
     return null;
   }
+  // Quando una mano copre l'altra il visore sbaglia a stimare le dita (di solito le vede aperte).
+  // Finché le mani sono vicine, la mano che regge la tanica conserva l'ultima forma vista bene e segue solo il polso.
+  const inverso = new THREE.Matrix4(), scalaUno = new THREE.Vector3(1, 1, 1), misto = new THREE.Matrix4();
+  function tieniForma(m, altraMano, dt) {
+    const gg = m.dita.joints, polso = gg.wrist, centro = gg["middle-finger-phalanx-proximal"]; if (!polso || !centro) return;
+    const f = m.forma ??= { ossa: new Map(), p: new THREE.Vector3(), q: new THREE.Quaternion(), palmo: new THREE.Vector3(), pronta: false, ferma: false, persa: 0 };
+    const riferimento = f.ferma || !centro.visible ? f.palmo : centro.position, dito = altraMano?.dita.joints["index-finger-tip"], pol2 = altraMano?.dita.joints["middle-finger-phalanx-proximal"];
+    const d = Math.min(dito?.visible ? dito.position.distanceTo(riferimento) : 9, pol2?.visible ? pol2.position.distanceTo(riferimento) : 9);
+    if (f.pronta && d < (f.ferma ? 0.28 : 0.24)) { // l'errore può iniziare un attimo prima: se poco fa era un pugno, vale il pugno
+      if (!f.ferma && f.pugno && performance.now() - f.quando < 2500) for (const [n, x] of f.pugno) f.ossa.get(n)?.copy(x);
+      f.ferma = true;
+    } else if (d < 9 || !altraMano?.input) f.ferma = false; // se l'altra mano sparisce del tutto, si aspetta che torni
+    if (!f.ferma) {
+      if (!polso.visible || !centro.visible) return;
+      f.p.copy(polso.position); f.q.copy(polso.quaternion); f.palmo.copy(centro.position); f.persa = 0; inverso.copy(polso.matrix).invert(); f.pronta = true;
+      for (const n in gg) if (n !== "wrist") { if (!gg[n].visible) { f.pronta = f.ossa.size > 20; continue; } if (!f.ossa.has(n)) f.ossa.set(n, new THREE.Matrix4()); f.ossa.get(n).multiplyMatrices(inverso, gg[n].matrix); }
+      const punta = gg["middle-finger-tip"]; if (f.pronta && punta?.visible && punta.position.distanceTo(centro.position) < 0.055) { f.pugno ??= new Map(); for (const [n, x] of f.ossa) { if (!f.pugno.has(n)) f.pugno.set(n, new THREE.Matrix4()); f.pugno.get(n).copy(x); } f.quando = performance.now(); }
+      return;
+    }
+    if (polso.visible) { const k = 1 - Math.exp(-dt * 14); f.p.lerp(polso.position, k); f.q.slerp(polso.quaternion, k); f.persa = 0; } else if ((f.persa += dt) > 2) { f.ferma = false; f.pronta = false; return; }
+    m.dita.visible = true; misto.compose(f.p, f.q, scalaUno);
+    for (const n in gg) {
+      const g = gg[n]; if (n === "wrist") g.matrix.copy(misto); else if (f.ossa.has(n)) g.matrix.multiplyMatrices(misto, f.ossa.get(n)); else continue;
+      g.matrix.decompose(g.position, g.quaternion, g.scale); g.visible = true; g.matrixWorldNeedsUpdate = true;
+    }
+    f.palmo.copy(centro.position);
+  }
   function leggiDita(m) {
     if (m.sagoma) {
       m.sagoma.visible = !!m.dita.joints.wrist?.visible;
@@ -334,7 +361,8 @@ export async function avvia(app, codice) {
       grande.mesh.position.copy(testa).addScaledVector(D, 1.25); grande.mesh.position.y = Math.max(0.8, testa.y - 0.08); grande.mesh.lookAt(testa.x, grande.mesh.position.y, testa.z);
     }
     const penna = mani.find((m) => m.input && m.lato === destra) || mani.find((m) => m.input), altra = mani.find((m) => m.input && m !== penna);
-    const disegna = puoDisegnare(); for (const m of mani) if (m.input?.hand) leggiDita(m);
+    const disegna = puoDisegnare(); if (altra?.input.hand) tieniForma(altra, penna?.input.hand ? penna : null, dt);
+    for (const m of mani) if (m.input?.hand) leggiDita(m);
     tavolozza.mesh.visible = !!altra && !!parola;
     mini.mesh.visible = !!altra && !parola && grande.mesh.visible;
     const pan = mini.mesh.visible ? mini : tavolozza, cambiato = pan !== ultimoPan; ultimoPan = pan;
