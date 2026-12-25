@@ -47,7 +47,13 @@ export class Tratto {
     if (N.lengthSq() < 1e-4) { N.set(Math.abs(T.y) < 0.9 ? 0 : 1, Math.abs(T.y) < 0.9 ? 1 : 0, 0); N.addScaledVector(T, -N.dot(T)); }
     N.normalize(); B.crossVectors(T, N);
   }
-  tangente(i, v) { const p = this.punti, n = p.length; return v.copy(p[Math.min(n - 1, i + 1)]).sub(p[Math.max(0, i - 1)]).multiplyScalar(i && i < n - 1 ? 0.5 : 1); }
+  // direzione della curva nel punto i; tiene conto delle distanze irregolari tra i punti, altrimenti si formano gradini
+  tangente(i, v) {
+    const p = this.punti, n = p.length; if (n < 2) return v.set(0, 0, 1);
+    if (!i || i === n - 1) return v.copy(p[i ? i : 1]).sub(p[i ? i - 1 : 0]).normalize();
+    const h1 = p[i].distanceTo(p[i - 1]) || 1e-6, h2 = p[i + 1].distanceTo(p[i]) || 1e-6, a = h2 / h1 / (h1 + h2), b = h1 / h2 / (h1 + h2);
+    return v.copy(p[i]).multiplyScalar(a - b).addScaledVector(p[i - 1], -a).addScaledVector(p[i + 1], b);
+  }
   aggiorna() {
     if (!this.sporco) return; this.sporco = false;
     const p = this.punti, n = p.length, r = this.w, F = this.fermo; if (!n) return;
@@ -57,7 +63,7 @@ export class Tratto {
     if (!k) { direzione(0); for (let c = 0; c < CAL; c++) { const a = c / (CAL - 1) * Math.PI / 2; this.anello(k++, p[0], r * Math.sin(a), -r * Math.cos(a), -Math.cos(a)); } }
     for (let i = F.i; i < n - 1; i++) {
       // curva di Hermite tra due punti: passa dai punti disegnati, senza spigoli
-      const da = p[i], a = p[i + 1], tagli = Math.min(MAX_TAGLI, Math.max(1, Math.ceil(da.distanceTo(a) / PASSO))), m0 = this.tangente(i, Q), m1 = this.tangente(i + 1, V);
+      const da = p[i], a = p[i + 1], h = da.distanceTo(a), tagli = Math.min(MAX_TAGLI, Math.max(1, Math.ceil(h / PASSO))), m0 = this.tangente(i, Q).multiplyScalar(h), m1 = this.tangente(i + 1, V).multiplyScalar(h);
       for (let s = 1; s <= tagli; s++) {
         const t = s / tagli, t2 = t * t, t3 = t2 * t;
         X.copy(da).multiplyScalar(2 * t3 - 3 * t2 + 1).addScaledVector(m0, t3 - 2 * t2 + t).addScaledVector(a, 3 * t2 - 2 * t3).addScaledVector(m1, t3 - t2);
@@ -77,11 +83,15 @@ export class Tratto {
 // coordinate in decimi di millimetro, per spedirle leggere
 export const mm = (p) => [Math.round(p.x * 1e4), Math.round(p.y * 1e4), Math.round(p.z * 1e4)];
 
+const SU = new THREE.Vector3(0, 1, 0);
 export class Disegno {
   constructor(scena) { this.gruppo = new THREE.Group(); scena.add(this.gruppo); this.tratti = new Map(); }
   metti(t) { this.togli(t.id); this.tratti.set(t.id, t); this.gruppo.add(t.mesh); return t; }
   togli(id) { const t = this.tratti.get(id); if (!t) return; this.gruppo.remove(t.mesh); t.geo.dispose(); this.tratti.delete(id); return t; }
-  vuota() { for (const id of [...this.tratti.keys()]) this.togli(id); }
+  vuota() { for (const id of [...this.tratti.keys()]) this.togli(id); this.poni(0, 0, 0, 0); }
+  // i tratti restano nelle loro coordinate: per girare il disegno si gira il gruppo che li contiene
+  poni(x, y, z, a) { this.gruppo.position.set(x, y, z); this.gruppo.rotation.y = a; this.gruppo.updateMatrixWorld(true); }
+  gira(centro, a) { const p = this.gruppo.position.clone().sub(centro).applyAxisAngle(SU, a).add(centro); this.poni(p.x, p.y, p.z, this.gruppo.rotation.y + a); }
   aggiorna() { for (const t of this.tratti.values()) t.aggiorna(); }
   ricevi(m) {
     if (m.t === "clr") this.vuota();

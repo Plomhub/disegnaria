@@ -41,7 +41,7 @@ export function avvia(app) {
   const mostraLampo = (html, c) => { lampo.innerHTML = html; lampo.style.setProperty("--c", c); lampo.classList.remove("vai"); void lampo.offsetWidth; lampo.classList.add("vai"); };
 
   const centro = new Centro({
-    cambio: (c) => { if (c?.ruolo === "visore") disegno.vuota(); stato(); },
+    cambio: (c) => { if (c?.ruolo === "visore") { disegno.vuota(); rotazione.set(0, 0, 0, 0); } stato(); },
     messaggio: (m, c) => {
       if (c.ruolo === "visore") daVisore(m); else if (m.t === "cmd") comando(m);
     }
@@ -73,12 +73,14 @@ export function avvia(app) {
     else if (c === "avanti" && S.fase === "esito") { S.turno++; S.parole = []; S.fase = S.turno >= S.turni * S.n ? "finale" : "pronto"; if (S.fase === "finale") suoni.ok(); }
     else if (c === "punto") { const s = S.squadre[m.i]; if (s) s.punti = Math.max(0, s.punti + (m.d > 0 ? 1 : -1)); }
     else if (c === "ricentra") return centro.invia({ t: "ricentra" }, "visore");
-    else if (c === "nuova") { S = nuova(S); disegno.vuota(); }
+    else if (c === "nuova") { S = nuova(S); disegno.vuota(); rotazione.set(0, 0, 0, 0); }
     stato();
   }
   function daVisore(m) {
     if (m.t === "h") { avatar.dati = m; return; }
-    if (["s", "p", "u", "clr"].includes(m.t)) {
+    if (["s", "p", "u", "clr", "rot"].includes(m.t)) {
+      if (m.t === "rot") { rotazione.set(...m.p, m.a); return; }
+      if (m.t === "clr") rotazione.set(0, 0, 0, 0);
       if (m.t === "s" && !disegno.tratti.size) inquadra();
       return disegno.ricevi(m);
     }
@@ -159,7 +161,7 @@ export function avvia(app) {
   masc.position.set(0, 0.01, -0.1); testa.add(viso, masc);
   const penna = new THREE.Group(), asta = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.007, 0.13, 10), new THREE.MeshLambertMaterial({ color: "#fff1dc" })), punta = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 8), new THREE.MeshBasicMaterial());
   asta.rotation.x = Math.PI / 2; asta.position.z = 0.07; penna.add(asta, punta); scena.add(testa, penna);
-  const avatar = { dati: null };
+  const avatar = { dati: null }, rotazione = new THREE.Vector4();
 
   const vista = { base: 0, giro: 0, alto: 0.16, manuale: false }, centroV = new THREE.Vector3(0, 1.3, -0.6), meta = new THREE.Vector3(), box = new THREE.Box3(), v3 = new THREE.Vector3(), quat = new THREE.Quaternion();
   let dist = 2.2, giroV = 0, altoV = 0.16;
@@ -172,9 +174,10 @@ export function avvia(app) {
   render.setAnimationLoop(() => {
     const ora = performance.now(), dt = Math.min(0.1, (ora - prima) / 1000), k = 1 - Math.exp(-dt * 3); prima = ora;
     disegno.aggiorna();
+    { const g = disegno.gruppo, f = 1 - Math.exp(-dt * 16); g.position.lerp(v3.set(rotazione.x, rotazione.y, rotazione.z), f); g.rotation.y += (rotazione.w - g.rotation.y) * f; g.updateMatrixWorld(true); }
     disegno.scatola(box);
     let raggio = 0.45;
-    if (!box.isEmpty()) { box.getCenter(meta); raggio = Math.max(0.3, box.getSize(v3).length() / 2); }
+    if (!box.isEmpty()) { disegno.gruppo.localToWorld(box.getCenter(meta)); raggio = Math.max(0.3, box.getSize(v3).length() / 2); }
     else if (avatar.dati) { v3.set(0, 0, -1).applyQuaternion(quat.fromArray(avatar.dati.q)).setY(0).normalize(); meta.fromArray(avatar.dati.p).addScaledVector(v3, 0.6); meta.y -= 0.15; }
     else meta.set(0, 1.3, -0.6);
     centroV.lerp(meta, k);

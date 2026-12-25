@@ -38,7 +38,7 @@ class Pannello {
   constructor(largo, alto, px, py) {
     this.tela = Object.assign(document.createElement("canvas"), { width: px, height: py }); this.x = this.tela.getContext("2d");
     this.tex = new THREE.CanvasTexture(this.tela); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 4;
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(largo, alto), new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, fog: false, side: THREE.DoubleSide }));
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(largo, alto), new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, fog: false }));
     this.tasti = []; this.chiave = ""; this.sopra = null;
   }
   disegna(chiave, f) {
@@ -74,7 +74,7 @@ export async function avvia(app, codice) {
   // --- partita ---
   let S = null, parola = null, offerta = null, chiuse = [], annulli = [], posa = true;
   const filo = new Filo(codice, "visore", {
-    stato: (s) => { rete = s; pagina(); if (s === "collegato") { filo.invia({ t: "clr" }); for (const t of disegno.tratti.values()) filo.invia(t.dati()); } },
+    stato: (s) => { rete = s; pagina(); if (s === "collegato") { filo.invia({ t: "clr" }); for (const t of disegno.tratti.values()) filo.invia(t.dati()); inviaRotazione(); } },
     messaggio: (m) => {
       if (m.t === "ricentra") posa = true;
       else if (m.t === "chiusa") {
@@ -111,6 +111,7 @@ export async function avvia(app, codice) {
   function spedisci() { if (attivo && coda.length) filo.invia({ t: "p", id: attivo.id, p: coda }); coda = []; }
   function fineTratto() { spedisci(); attivo = null; }
   function togli(t) { disegno.togli(t.id); filo.invia({ t: "u", id: t.id }); }
+  const inviaRotazione = () => { const g = disegno.gruppo; filo.invia({ t: "rot", p: g.position.toArray().map((n) => Math.round(n * 1e4) / 1e4), a: Math.round(g.rotation.y * 1e4) / 1e4 }); };
   function pulisci() { fineTratto(); disegno.vuota(); annulli = []; filo.invia({ t: "clr" }); }
   function cancellaTutto() { fineTratto(); const v = [...disegno.tratti.values()]; if (!v.length) return; v.forEach(togli); annulli.push({ tipo: "tolti", dati: v.map((t) => t.dati()) }); }
   function annulla() {
@@ -174,6 +175,18 @@ export async function avvia(app, codice) {
   // --- dita: pollice e indice uniti valgono come il grilletto ---
   const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), aMani = () => mani.some((m) => m.input?.hand);
   const punto = (m, nome, v) => { const j = m.dita.joints[nome]; return j?.visible ? v.setFromMatrixPosition(j.matrixWorld) : null; };
+  // quanto è dritto un dito: 1 = disteso, circa 0,5 = chiuso
+  const VD = [0, 1, 2, 3].map(() => new THREE.Vector3());
+  function dritto(m, dito) {
+    const p = ["phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"].map((o, i) => punto(m, `${dito}-finger-${o}`, VD[i])); if (p.some((x) => !x)) return null;
+    return p[0].distanceTo(p[3]) / (p[0].distanceTo(p[1]) + p[1].distanceTo(p[2]) + p[2].distanceTo(p[3]) + 1e-6);
+  }
+  // "pistola": pollice e indice distesi, le altre tre dita chiuse. Se è già attiva le soglie sono più larghe, così non sfarfalla
+  function pistola(m, attiva) {
+    const i = dritto(m, "index"), altre = ["middle", "ring", "pinky"].map((d) => dritto(m, d)); if (i == null || altre.includes(null)) return false;
+    const t = punto(m, "thumb-tip", VD[0]), k = punto(m, "index-finger-phalanx-proximal", VD[1]); if (!t || !k) return false;
+    return i > (attiva ? 0.82 : 0.92) && altre.filter((x) => x < (attiva ? 0.86 : 0.76)).length >= (attiva ? 2 : 3) && t.distanceTo(k) > (attiva ? 0.045 : 0.06) && m.stretta > 0.045;
+  }
   function leggiDita(m) {
     if (m.sagoma) {
       m.sagoma.visible = !!m.dita.joints.wrist?.visible;
@@ -186,6 +199,29 @@ export async function avvia(app, codice) {
 
   // --- pannelli ---
   const mini = new Pannello(0.13, 0.05, 416, 160), tavolozza = new Pannello(0.2, 0.25, 640, 800), grande = new Pannello(1.2, 0.68, 1200, 680); scena.add(grande.mesh); scena.add(tavolozza.mesh); scena.add(mini.mesh);
+  // il supporto di legno dietro ai pannelli e il manico che si stringe nel pugno
+  const legno = new THREE.MeshLambertMaterial({ color: "#c8935a", emissive: "#3a2513" });
+  for (const [pan, w, h, a] of [[tavolozza, 0.214, 0.264, 0.022], [mini, 0.142, 0.062, 0.018]]) {
+    const f = new THREE.Shape(), x = w / 2, y = h / 2; f.moveTo(-x + a, -y); f.lineTo(x - a, -y); f.quadraticCurveTo(x, -y, x, -y + a); f.lineTo(x, y - a); f.quadraticCurveTo(x, y, x - a, y); f.lineTo(-x + a, y); f.quadraticCurveTo(-x, y, -x, y - a); f.lineTo(-x, -y + a); f.quadraticCurveTo(-x, -y, -x + a, -y);
+    const tavola = new THREE.Mesh(new THREE.ExtrudeGeometry(f, { depth: 0.007, bevelEnabled: false, curveSegments: 6 }), legno); tavola.position.z = -0.0085; pan.mesh.add(tavola); pan.alto = h; pan.mesh.renderOrder = 1;
+  }
+  tavolozza.mesh.scale.setScalar(0.92);
+  const manico = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.13, 4, 12), legno); manico.visible = false; scena.add(manico);
+  const cerchio = new THREE.Mesh(new THREE.TorusGeometry(1, 0.012, 8, 64).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#fff1dc", transparent: true, opacity: 0.55 })); cerchio.visible = false; scena.add(cerchio);
+  // la paletta segue il pugno; la testa è un po' snodata, per restare leggibile
+  const A = new THREE.Vector3(), F = new THREE.Vector3(), C = new THREE.Vector3(), Z = new THREE.Vector3(), Y = new THREE.Vector3(), W = new THREE.Vector3(), K = new THREE.Matrix4(), QR = new THREE.Quaternion(), QS = new THREE.Quaternion(), ALTO = new THREE.Vector3(0, 1, 0);
+  function impugna(m, pan, testa, dt, subito) {
+    const ind = punto(m, "index-finger-phalanx-proximal", A), mig = punto(m, "pinky-finger-phalanx-proximal", Z), med = punto(m, "middle-finger-phalanx-proximal", C), pol = punto(m, "wrist", Y); if (!ind || !mig || !med || !pol) return;
+    F.copy(med).sub(pol); A.sub(Z).normalize(); F.addScaledVector(A, -F.dot(A)).normalize();                 // A: lungo il manico, F: verso le nocche
+    W.crossVectors(F, A).multiplyScalar(m.lato === "left" ? 1 : -1); C.addScaledVector(W, 0.028).addScaledVector(F, -0.008); // C: centro del pugno
+    const liscio = subito ? 1 : 1 - Math.exp(-dt * 20);
+    manico.position.lerp(W.copy(C).addScaledVector(A, 0.012), liscio); manico.quaternion.slerp(QS.setFromUnitVectors(ALTO, A), liscio); manico.visible = true;
+    const t = 0.62; Z.copy(F).multiplyScalar(-Math.cos(t)).addScaledVector(A, Math.sin(t)); Y.copy(A).multiplyScalar(Math.cos(t)).addScaledVector(F, Math.sin(t)); W.crossVectors(Y, Z);
+    QR.setFromRotationMatrix(K.makeBasis(W, Y, Z)); C.addScaledVector(A, 0.082);                               // C: attacco della paletta
+    QS.setFromRotationMatrix(K.lookAt(testa, C, ALTO)); QR.slerp(QS, 0.45);
+    C.addScaledVector(Y.set(0, 1, 0).applyQuaternion(QR), pan.alto / 2 * pan.mesh.scale.y - 0.004);
+    pan.mesh.position.lerp(C, liscio); pan.mesh.quaternion.slerp(QR, liscio); pan.mesh.updateMatrixWorld();
+  }
   const disegnaMini = () => mini.disegna("m", () => { const su = mini.tasto("r", 0, 0, 416, 160, () => { posa = true; }); mini.riquadro(0, 0, 416, 160, 44, su ? "#fff1dc" : "#54447f"); mini.scritta("Ricentra", 208, 84, 64, su ? "#1f1733" : "#fff1dc"); });
   const tempo = () => { const s = Math.ceil((S?.resta || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   function disegnaTavolozza() {
@@ -239,8 +275,8 @@ export async function avvia(app, codice) {
   const spezza = (w) => { const p = w.split(" "); let m = 1, best = 99; for (let i = 1; i < p.length; i++) { const d = Math.abs(p.slice(0, i).join(" ").length - p.slice(i).join(" ").length); if (d < best) { best = d; m = i; } } return [p.slice(0, m).join(" "), p.slice(m).join(" ")]; };
 
   // --- ciclo ---
-  const ray = new THREE.Raycaster(), P = new THREE.Vector3(), O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), testa = new THREE.Vector3(), testaQ = new THREE.Quaternion(), E = new THREE.Euler(-0.55, 0, 0), QT = new THREE.Quaternion().setFromEuler(E);
-  let prima = 0, inviato = 0, gesto = null, toccato = false, ultimoPan = null, fuori = 0;
+  const ray = new THREE.Raycaster(), P = new THREE.Vector3(), PL = new THREE.Vector3(), centroD = new THREE.Vector3(), scatola = new THREE.Box3(), O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), testa = new THREE.Vector3(), testaQ = new THREE.Quaternion(), E = new THREE.Euler(-0.55, 0, 0), QT = new THREE.Quaternion().setFromEuler(E);
+  let prima = 0, inviato = 0, gesto = null, giro = null, attesaGiro = 0, toccato = false, ultimoPan = null, fuori = 0;
   render.setAnimationLoop((ora) => {
     if (!render.xr.isPresenting) return;
     const dt = Math.min(0.1, (ora - prima) / 1000); prima = ora;
@@ -259,13 +295,8 @@ export async function avvia(app, codice) {
     tavolozza.mesh.visible = !!altra && !!parola;
     mini.mesh.visible = !!altra && !parola && grande.mesh.visible;
     const pan = mini.mesh.visible ? mini : tavolozza, cambiato = pan !== ultimoPan; ultimoPan = pan;
-    if (altra?.input.hand) { // accanto al palmo, verso l'interno, e un po' più lontana dagli occhi della mano
-      const w = punto(altra, "middle-finger-metacarpal", P) || punto(altra, "wrist", P);
-      if (w) {
-        D.copy(w).sub(testa).setY(0).normalize(); V2.set(-D.z, 0, D.x).multiplyScalar(altra.lato === "left" ? 1 : -1); // V2: verso il centro del corpo
-        V1.copy(w).addScaledVector(V2, pan === mini ? 0.155 : 0.185).addScaledVector(D, 0.06); V1.y += pan === mini ? 0.05 : 0.04;
-        pan.mesh.position.lerp(V1, cambiato || pan.mesh.position.distanceTo(V1) > 0.4 ? 1 : 1 - Math.exp(-dt * 12)); pan.mesh.lookAt(testa); pan.mesh.updateMatrixWorld();
-      }
+    manico.visible = false;
+    if (altra?.input.hand) { if (pan.mesh.visible) impugna(altra, pan, testa, dt, cambiato || !altra.impugnata); altra.impugnata = pan.mesh.visible;
     } else if (altra) { altra.raggio.getWorldPosition(P); altra.raggio.getWorldQuaternion(Q); pan.mesh.position.set(0, pan === mini ? 0.06 : 0.1, -0.12).applyQuaternion(Q).add(P); pan.mesh.quaternion.copy(Q).multiply(QT); pan.mesh.updateMatrixWorld(); }
     for (const m of mani) { m.penna.visible = m === penna; m.asta.visible = !m.input?.hand; m.linea.visible = false; }
     disegnaGrande(); if (tavolozza.mesh.visible) disegnaTavolozza(); if (mini.mesh.visible) disegnaMini();
@@ -284,26 +315,47 @@ export async function avvia(app, codice) {
         if (!dentro || q.z > 0.02) toccato = false;
       }
       if (!attivo && !gesto) for (const p of [tavolozza, mini, grande]) {
-        if (!p.mesh.visible || pann || (mano && p !== grande)) continue; ray.far = p === grande ? 6 : 0.45; const h = ray.intersectObject(p.mesh)[0];
+        if (!p.mesh.visible || pann || (mano && p !== grande)) continue; ray.far = p === grande ? 6 : 0.45; const h = ray.intersectObject(p.mesh, false)[0];
         if (h) { pann = p; tasto = p.trova(h.uv); penna.linea.visible = true; penna.linea.scale.z = h.distance; }
       }
       for (const p of [tavolozza, mini, grande]) { const id = p === pann ? tasto?.id ?? null : null; if (id !== p.sopra) { p.sopra = id; if (id) vibra(penna, 0.15, 12); } }
       const b = mano ? [] : penna.input.gamepad?.buttons || [], g = !mano ? b[0]?.value || 0 : !penna.viste ? 0 : penna.stretta < 0.016 ? 1 : penna.stretta < 0.03 ? 0.35 : 0, era = penna.premuto; penna.premuto = era ? g > 0.25 : g > 0.45;
-      penna.punta.getWorldPosition(P);
-      if (penna.premuto && !era) {
+      penna.punta.getWorldPosition(P); PL.copy(P); disegno.gruppo.worldToLocal(PL);
+      // girare il disegno: mano a pistola (o tasto laterale del controller) e si sposta la mano di lato
+      const vicinoTav = pan.mesh.visible && P.distanceTo(pan.mesh.position) < 0.3;
+      const vuole = disegna && !attivo && !gesto && disegno.tratti.size > 0 && (mano ? penna.viste && (giro || !vicinoTav) && pistola(penna, !!giro) : (penna.input.gamepad?.buttons[1]?.value || 0) > 0.5);
+      attesaGiro = vuole === !!giro ? 0 : attesaGiro + dt;
+      if (attesaGiro > (mano ? (giro ? 0.12 : 0.2) : 0)) {
+        attesaGiro = 0;
+        if (vuole) { giro = { mano: new THREE.Vector3().copy(mano ? punto(penna, "index-finger-phalanx-proximal", V1) || P : O) }; vibra(penna); } else { giro = null; inviaRotazione(); }
+      }
+      if (giro && (!disegna || !disegno.tratti.size)) giro = null;
+      if (giro) {
+        const ora2 = mano ? punto(penna, "index-finger-phalanx-proximal", V1) : V1.copy(O);
+        if (ora2) {
+          disegno.scatola(scatola); scatola.getSize(V2); const largo = Math.max(0.15, Math.hypot(V2.x, V2.z) / 2 + 0.05), basso = V2.y / 2; disegno.gruppo.localToWorld(scatola.getCenter(centroD));
+          V2.copy(centroD).sub(testa).setY(0).normalize(); D.set(-V2.z, 0, V2.x); // D: la destra di chi guarda il disegno
+          const a = V2.copy(ora2).sub(giro.mano).dot(D) * 5; giro.mano.copy(ora2); if (Math.abs(a) < 1) disegno.gira(centroD, a);
+          cerchio.position.copy(centroD).setY(centroD.y - basso - 0.03); cerchio.scale.set(largo, 1, largo);
+        }
+      }
+      cerchio.visible = !!giro; if (giro) { penna.linea.visible = false; penna.punta.visible = false; } else penna.punta.visible = true;
+      if (giro) { /* mentre si gira non si disegna */ }
+      else if (penna.premuto && !era) {
         if (pann) { if (tasto && !vicino) { vibra(penna, 0.6, 35); tasto.azione(); } }
-        else if (disegna) gomma ? (gesto = []) : iniziaTratto(P);
-      } else if (penna.premuto && disegna) { if (attivo) continua(P, dt); }
-      if (gesto && penna.premuto) { if (cancellaVicino(P, gesto)) vibra(penna, 0.5, 40); }
+        else if (disegna) gomma ? (gesto = []) : iniziaTratto(PL);
+      } else if (penna.premuto && disegna) { if (attivo) continua(PL, dt); }
+      if (gesto && penna.premuto) { if (cancellaVicino(PL, gesto)) vibra(penna, 0.5, 40); }
       if ((!penna.premuto || !disegna) && attivo) fineTratto();
       if (!penna.premuto && gesto) { if (gesto.length) annulli.push({ tipo: "tolti", dati: gesto }); gesto = null; }
       const giu = (i) => { const x = !!b[i]?.pressed, y = penna.su[i]; penna.su[i] = x; return x && !y; };
       if (giu(4) && disegna) { annulla(); vibra(penna); }
       if (giu(5) && disegna) { gomma = !gomma; vibra(penna); }
     }
+    else cerchio.visible = false;
     disegno.aggiorna();
     if (ora - inviato > 50) {
-      inviato = ora; spedisci();
+      inviato = ora; spedisci(); if (giro) inviaRotazione();
       if (penna && S?.fase === "gioco") filo.invia({ t: "h", p: testa.toArray().map(tre), q: testaQ.toArray().map(tre), m: P.toArray().map(tre), r: Q.toArray().map(tre), c: gomma ? "#fff1dc" : TINTE[tinta] });
     }
     render.render(scena, cam);
