@@ -29,6 +29,13 @@ export function avvia(app) {
     o.type = tipo; o.frequency.value = f; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dura);
     o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dura);
   };
+  const pernacchia = () => {
+    if (audio?.state !== "running") return; const t = audio.currentTime, o = audio.createOscillator(), l = audio.createOscillator(), lg = audio.createGain(), trem = audio.createGain(), g = audio.createGain(), f = audio.createBiquadFilter();
+    o.type = "sawtooth"; o.frequency.setValueAtTime(115, t); o.frequency.linearRampToValueAtTime(150, t + 0.25); o.frequency.exponentialRampToValueAtTime(58, t + 0.95);
+    l.type = "square"; l.frequency.setValueAtTime(34, t); l.frequency.linearRampToValueAtTime(17, t + 0.95); lg.gain.value = 0.45; trem.gain.value = 0.55; l.connect(lg).connect(trem.gain);
+    f.type = "lowpass"; f.frequency.value = 900; f.Q.value = 3; g.gain.setValueAtTime(0.4, t); g.gain.setValueAtTime(0.4, t + 0.75); g.gain.exponentialRampToValueAtTime(0.001, t + 1);
+    o.connect(trem).connect(f).connect(g).connect(audio.destination); o.start(t); l.start(t); o.stop(t + 1); l.stop(t + 1);
+  };
   const suoni = { ok: () => [523, 659, 784, 1047].forEach((f, i) => nota(f, i * 0.09, 0.3)), passa: () => [330, 262].forEach((f, i) => nota(f, i * 0.13, 0.25)),
     tic: () => nota(880, 0, 0.07, 0.1), fine: () => [392, 330, 262, 196].forEach((f, i) => nota(f, i * 0.16, 0.45)), via: () => [440, 660].forEach((f, i) => nota(f, i * 0.12, 0.2)) };
 
@@ -78,7 +85,8 @@ export function avvia(app) {
   }
   function daVisore(m) {
     if (m.t === "h") { avatar.dati = m; return; }
-    if (["s", "p", "u", "clr", "rot"].includes(m.t)) {
+    if (["s", "p", "u", "clr", "rot", "boom"].includes(m.t)) {
+      if (m.t === "boom") { disegno.esplodi(); pernacchia(); mostraLampo("<small>Scatto d'artista!</small><strong>#@%&!</strong>", COLORI[sq()]); return; }
       if (m.t === "rot") { rotazione.set(...m.p, m.a); return; }
       if (m.t === "clr") rotazione.set(0, 0, 0, 0);
       if (m.t === "s" && !disegno.tratti.size) inquadra();
@@ -173,7 +181,7 @@ export function avvia(app) {
   let prima = performance.now();
   render.setAnimationLoop(() => {
     const ora = performance.now(), dt = Math.min(0.1, (ora - prima) / 1000), k = 1 - Math.exp(-dt * 3); prima = ora;
-    disegno.aggiorna();
+    disegno.aggiorna(dt);
     { const g = disegno.gruppo, f = 1 - Math.exp(-dt * 16); g.position.lerp(v3.set(rotazione.x, rotazione.y, rotazione.z), f); g.rotation.y += (rotazione.w - g.rotation.y) * f; g.updateMatrixWorld(true); }
     disegno.scatola(box);
     let raggio = 0.45;

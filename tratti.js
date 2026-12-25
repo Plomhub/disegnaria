@@ -85,14 +85,32 @@ export const mm = (p) => [Math.round(p.x * 1e4), Math.round(p.y * 1e4), Math.rou
 
 const SU = new THREE.Vector3(0, 1, 0);
 export class Disegno {
-  constructor(scena) { this.gruppo = new THREE.Group(); scena.add(this.gruppo); this.tratti = new Map(); }
+  constructor(scena) { this.gruppo = new THREE.Group(); scena.add(this.gruppo); this.tratti = new Map(); this.schegge = []; }
+  // ogni tratto schizza via dal centro, rotola e cade
+  esplodi() {
+    const c = this.scatola(new THREE.Box3()).getCenter(new THREE.Vector3());
+    for (const t of this.tratti.values()) {
+      const m = t.punti[t.punti.length >> 1].clone(), v = m.clone().sub(c).add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.4, Math.random() - 0.5).multiplyScalar(0.3)).normalize().multiplyScalar(1 + Math.random()); v.y += 1.2;
+      this.schegge.push({ mesh: t.mesh, geo: t.geo, m, v, via: new THREE.Vector3(), asse: new THREE.Vector3().randomDirection(), giri: 4 + Math.random() * 8, eta: 0 });
+    }
+    this.tratti.clear();
+  }
   metti(t) { this.togli(t.id); this.tratti.set(t.id, t); this.gruppo.add(t.mesh); return t; }
   togli(id) { const t = this.tratti.get(id); if (!t) return; this.gruppo.remove(t.mesh); t.geo.dispose(); this.tratti.delete(id); return t; }
   vuota() { for (const id of [...this.tratti.keys()]) this.togli(id); this.poni(0, 0, 0, 0); }
   // i tratti restano nelle loro coordinate: per girare il disegno si gira il gruppo che li contiene
   poni(x, y, z, a) { this.gruppo.position.set(x, y, z); this.gruppo.rotation.y = a; this.gruppo.updateMatrixWorld(true); }
+  sposta(v) { const p = this.gruppo.position; this.poni(p.x + v.x, p.y + v.y, p.z + v.z, this.gruppo.rotation.y); }
   gira(centro, a) { const p = this.gruppo.position.clone().sub(centro).applyAxisAngle(SU, a).add(centro); this.poni(p.x, p.y, p.z, this.gruppo.rotation.y + a); }
-  aggiorna() { for (const t of this.tratti.values()) t.aggiorna(); }
+  aggiorna(dt = 0) {
+    for (const t of this.tratti.values()) t.aggiorna();
+    for (const s of this.schegge) {
+      s.eta += dt; s.v.y -= 4 * dt; s.via.addScaledVector(s.v, dt); const k = Math.max(0.001, 1 - (s.eta / 1.4) ** 3);
+      s.mesh.scale.setScalar(k); s.mesh.quaternion.setFromAxisAngle(s.asse, s.giri * s.eta); s.mesh.position.copy(s.m).multiplyScalar(-k).applyQuaternion(s.mesh.quaternion).add(s.m).add(s.via);
+      if (s.eta > 1.4) { this.gruppo.remove(s.mesh); s.geo.dispose(); }
+    }
+    this.schegge = this.schegge.filter((s) => s.eta <= 1.4);
+  }
   ricevi(m) {
     if (m.t === "clr") this.vuota();
     else if (m.t === "u") this.togli(m.id);
