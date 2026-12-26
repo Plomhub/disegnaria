@@ -278,11 +278,10 @@ export async function avvia(app, codice) {
   }
 
   // gesti della mano che disegna. Se il gesto è già in corso le soglie sono più larghe, così non sfarfalla
-  const GA = new THREE.Vector3(), GF = new THREE.Vector3(), GW = new THREE.Vector3();
   // +1 pollice in su, -1 in giù, con le altre dita chiuse
   function pollice(m) {
     if (["index", "middle", "ring", "pinky"].some((d) => { const x = dritto(m, d); return x == null || x > 0.8; })) return 0;
-    const t = punto(m, "thumb-tip", VD[0]), b = punto(m, "thumb-metacarpal", VD[1]), k = punto(m, "index-finger-phalanx-proximal", VD[2]); if (!t || !b || !k || t.distanceTo(k) < 0.045) return 0;
+    const t = punto(m, "thumb-tip", VD[0]), b = punto(m, "thumb-metacarpal", VD[1]), k = punto(m, "index-finger-phalanx-proximal", VD[2]); const n = punto(m, "middle-finger-phalanx-intermediate", VD[3]); if (!t || !b || !k || !n || t.distanceTo(k) < 0.045 || t.distanceTo(n) < 0.05) return 0; // appoggiato sulle dita = pugno, non pollice alzato
     const y = t.sub(b).normalize().y; return y > 0.72 ? 1 : y < -0.72 ? -1 : 0;
   }
   // mano a pistola: direzione dell'indice e altezza del pollice
@@ -292,9 +291,8 @@ export async function avvia(app, codice) {
     const k = punto(m, "index-finger-phalanx-proximal", VD[0]), p = punto(m, "index-finger-tip", VD[1]), t = punto(m, "thumb-tip", VD[2]); if (!k || !p || !t) return PG;
     PG.ok = true; PG.da.copy(p); PG.dir.copy(p).sub(k).normalize(); PG.pollice = t.distanceTo(k); return PG;
   }
-  // di quanto sono piegate le dita verso il palmo, in radianti: 0 = distese
-  const VP = [0, 1].map(() => new THREE.Vector3());
-  function voltata(m) { VP[0].set(0, 0, 0); for (const d of ["index", "middle", "ring"]) { const a = punto(m, `${d}-finger-phalanx-proximal`, VP[1]); if (!a) return 0; VP[0].sub(a); const b = punto(m, `${d}-finger-tip`, VP[1]); if (!b) return 0; VP[0].add(b); } return Math.atan2(VP[0].dot(m.telaio.W), VP[0].dot(m.telaio.F)); }
+  // pugno: tutte e quattro le dita richiuse. Nel pizzico l'indice resta quasi disteso, quindi i due non si confondono
+  function pugno(m, gia) { const x = ["index", "middle", "ring", "pinky"].map((d) => dritto(m, d)); return !x.includes(null) && (gia ? x.filter((y) => y > 0.84).length < 2 : x.every((y) => y < 0.66)); }
   // mano da ragno: indice e mignolo distesi, medio e anulare chiusi
   function ragno(m, gia) { const [i, me, an, mi] = ["index", "middle", "ring", "pinky"].map((d) => dritto(m, d)); return ![i, me, an, mi].includes(null) && i > (gia ? 0.78 : 0.86) && mi > (gia ? 0.74 : 0.84) && me < (gia ? 0.9 : 0.82) && an < (gia ? 0.9 : 0.82); }
   function gestoMano(m, ora) {
@@ -302,20 +300,10 @@ export async function avvia(app, codice) {
     const si = (x, g) => x > (ora === g ? 0.82 : 0.92), no = (x, g) => x < (ora === g ? 0.86 : 0.76);
     // come se reggesse un barattolo, con il palmo verso di sé
     if (T.palmo > (ora === "pompa" ? 0.25 : 0.5) && m.stretta > (ora === "pompa" ? 0.012 : 0.022) && [i, me, an, mi].every((x) => x < (ora === "pompa" ? 0.97 : 0.9))) return "pompa";
+    // afferrare il disegno: mano a pugno, con il palmo che non guarda chi gioca e il pollice non alzato
+    if (pugno(m, ora === "afferra") && (ora === "afferra" || (T.palmo < 0.45 && !pollice(m)))) return "afferra";
     if (m.stretta < 0.045) return null;
     if (si(me, "medio") && no(i, "medio") && no(an, "medio") && no(mi, "medio")) return "medio";
-    // voltare pagina: mano di taglio, pollice in alto, dita unite e distese; una volta partito le dita si possono piegare
-    { const gia = ora === "sfoglia", dentro = Math.abs(TV1.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize().dot(T.W)) < (gia ? 0.8 : 0.55);
-      if (T.A.y > (gia ? 0.4 : 0.7) && dentro && Math.abs(T.palmo) < (gia ? 0.8 : 0.6)) {
-        if (gia) return [i, me, an, mi].every((x) => x > 0.5) ? "sfoglia" : null;
-        const tt = ["index", "middle", "ring", "pinky"].map((d, n) => punto(m, `${d}-finger-tip`, VD[n])), p = punto(m, "thumb-tip", GA), k = punto(m, "index-finger-phalanx-proximal", GF);
-        if ([i, me, an, mi].every((x) => x > 0.9) && tt.every(Boolean) && p && k && tt[0].distanceTo(tt[1]) + tt[1].distanceTo(tt[2]) + tt[2].distanceTo(tt[3]) < 0.098 && p.distanceTo(k) < 0.075 && voltata(m) < 0.6) return "sfoglia";
-      } }
-    if ([i, me, an, mi].every((x) => si(x, "spingi"))) { // mano aperta con il palmo in avanti
-      const a = punto(m, "index-finger-phalanx-proximal", GA), b = punto(m, "pinky-finger-phalanx-proximal", GW), c = punto(m, "middle-finger-phalanx-proximal", GF), w = punto(m, "wrist", VD[0]); if (!a || !b || !c || !w) return null;
-      a.sub(b).normalize(); VD[1].copy(w).sub(testa).setY(0).normalize(); c.sub(w).normalize(); GW.crossVectors(c, a).normalize().multiplyScalar(m.lato === "left" ? 1 : -1);
-      if (GW.dot(VD[1]) > (ora === "spingi" ? 0.3 : 0.5) && c.y > (ora === "spingi" ? 0.2 : 0.45)) return "spingi";
-    }
     return null;
   }
   const vivi = () => stormo.filter((p) => ["arriva", "sale", "posa"].includes(p.fase)), bersaglio = () => vivi().length > 0;
@@ -466,7 +454,7 @@ export async function avvia(app, codice) {
 
   // --- ciclo ---
   const ray = new THREE.Raycaster(), P = new THREE.Vector3(), PL = new THREE.Vector3(), centroD = new THREE.Vector3(), VA = new THREE.Vector3(), scatola = new THREE.Box3(), O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler(-0.55, 0, 0), QT = new THREE.Quaternion().setFromEuler(E);
-  let prima = 0, inviato = 0, attesaGiro = 0, toccato = false, ultimoPan = null, fuori = 0, intinto = false, onda = 0, schizzo = 0, versoSe = false, fatto = false, daGirare = 0, verdetto = { v: 0, t: 0, fatto: false }, ticTinta = 0, passate = new Map();
+  let prima = 0, inviato = 0, attesaGiro = 0, toccato = false, ultimoPan = null, fuori = 0, intinto = false, onda = 0, schizzo = 0, versoSe = false, fatto = false, nato = 0, chiusaDa = 0, verdetto = { v: 0, t: 0, fatto: false }, ticTinta = 0, passate = new Map();
   render.setAnimationLoop((ora, quadro) => {
     if (!render.xr.isPresenting) return;
     const dt = Math.min(0.1, (ora - prima) / 1000); prima = ora;
@@ -522,18 +510,19 @@ export async function avvia(app, codice) {
         if (h) { pann = p; tasto = p.trova(h.uv); penna.linea.visible = true; penna.linea.scale.z = h.distance; }
       }
       for (const p of [tavolozza, mini, grande]) { const id = p === pann ? tasto?.id ?? null : null; if (id !== p.sopra) { p.sopra = id; if (id) vibra(penna, 0.15, 12); } }
+      const chiusa = mano && penna.viste && pugno(penna); chiusaDa = chiusa ? chiusaDa + dt : 0; if (chiusa && attivo) { const t = attivo; if (ora - nato < 350) { fineTratto(); togli(t); } else if (chiusaDa > 0.2) fineTratto(); }
       const tocco = pann && !attivo && !gesto ? 0.016 : (S?.O.pizzico || 10) / 1000;
       const b = mano ? [] : penna.input.gamepad?.buttons || [], g = !mano ? b[0]?.value || 0 : !penna.viste ? 0 : penna.stretta < tocco ? 1 : penna.stretta < tocco + 0.007 ? 0.35 : 0, era = penna.premuto; penna.premuto = era ? g > 0.25 : g > 0.45;
       penna.punta.getWorldPosition(P); PL.copy(P); disegno.gruppo.worldToLocal(PL);
       // con il palmo o le dita rivolti verso di sé non si disegna: è la posizione del menu del visore
       if (mano) { const t = telaio(penna); versoSe = t.ok && (t.palmo > (versoSe ? 0.35 : 0.5) || t.dita > (versoSe ? 0.35 : 0.5)); } else versoSe = false;
-      // gesti: indice alzato o pistola = gira; palmo aperto in avanti = allontana e avvicina; barattolo pompato tre volte = acqua; dito medio = scatto d'artista
+      // gesti: pugno mosso di lato = gira, avanti e indietro = allontana e avvicina; barattolo pompato tre volte = acqua; dito medio = scatto d'artista
       const vicinoTav = (pan.mesh.visible && P.distanceTo(pan.mesh.position) < 0.22) || dTanica < 0.15, puo = disegna && !attivo && !gesto && disegno.tratti.size > 0;
       let vuole = !puo || verdetto.v ? null : mano ? (penna.viste && penna.telaio.ok ? gestoMano(penna, giro?.tipo) : null) : (penna.input.gamepad?.buttons[1]?.value || 0) > 0.5 ? "gira" : null;
       if (vicinoTav && !giro && vuole !== "pompa") vuole = null; if (vuole === "medio" && bersaglio()) vuole = null;
       if (vuole !== "medio") fatto = false;
       attesaGiro = vuole === (giro?.tipo ?? null) || (vuole === "medio" && fatto) ? 0 : attesaGiro + dt;
-      if (attesaGiro > (!mano ? 0 : giro ? 0.3 : vuole === "medio" ? 0.45 : vuole === "sfoglia" ? 0.25 : 0.2)) {
+      if (attesaGiro > (!mano ? 0 : giro ? (giro.tipo === "afferra" ? 0.15 : 0.3) : vuole === "medio" ? 0.45 : vuole === "afferra" ? 0.1 : 0.2)) {
         attesaGiro = 0; if (giro) mosso = true; giro = null;
         if (vuole === "medio") { fatto = true; scatto(); } else if (vuole) { D.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(); giro = { tipo: vuole, avanti: D.clone(), colpi: 0, verso: 0, estremo: null, quando: ora, mano: new THREE.Vector3().copy(mano ? punto(penna, "index-finger-phalanx-proximal", V1) || P : O) }; vibra(penna); }
       }
@@ -547,7 +536,7 @@ export async function avvia(app, codice) {
         if (giro.verso >= 0 ? passo < -0.05 : passo > 0.05) { giro.verso = passo < 0 ? -1 : 1; giro.estremo = s; giro.quando = ora; schizzo = 1; if (giro.verso > 0) giro.colpi++; if (giro.colpi < 3) fruscio(0.16, 0.12); }
         if (ora - giro.quando > 1600) { giro.colpi = 0; giro.verso = 0; giro.estremo = s; giro.quando = ora; }
         if (giro.colpi >= 3) { getta(secchio.localToWorld(V2.set(0, 0.08, 0))); giro = null; secchio.visible = false; }
-      } else if (giro || sx || sy || (daGirare && disegno.tratti.size)) {
+      } else if (giro || sx || sy) {
         disegno.scatola(scatola); scatola.getSize(V2); const largo = Math.max(0.15, Math.hypot(V2.x, V2.z) / 2 + 0.05), basso = V2.y / 2; disegno.gruppo.localToWorld(scatola.getCenter(centroD));
         // "avanti" e "destra" (D) dipendono dallo sguardo all'inizio del gesto, non da dove è finito il disegno
         if (giro) giro.avanti.lerp(V1.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(), 1 - Math.exp(-dt * 3)).normalize(); // se ci si gira durante il gesto, la direzione segue
@@ -555,15 +544,15 @@ export async function avvia(app, codice) {
         let angolo = sx * 2.4 * dt, passo = -sy * 1.4 * dt; const ora2 = giro && (mano ? punto(penna, "index-finger-phalanx-proximal", V1) : V1.copy(O));
         if (ora2) {
           V2.copy(giro.mano); giro.mano.lerp(ora2, 1 - Math.exp(-dt * 18)); const d = V2.subVectors(giro.mano, V2), svelto = Math.min(1, d.length() / Math.max(dt, 0.001) / 0.5); // più la mano è veloce, più rende: con calma si è precisi
-          if (giro.tipo === "sfoglia") {
-            // conta solo il movimento di chiusura delle dita, come una pagina: riaprendole il disegno resta dov'è
-            const a = voltata(penna), v = giro.dita ??= a; giro.dita += (a - v) * (1 - Math.exp(-dt * 25)); const chiude = giro.dita - v, verso = Math.sign(penna.telaio.W.dot(D)) || -1; giro.punta = Math.min(giro.punta ?? giro.dita, giro.dita);
-            if (chiude > 0 && giro.dita > (giro.punta + 0.12)) daGirare += verso * chiude * 1.35; if (giro.dita < giro.punta + 0.5) giro.punta = Math.min(giro.dita, giro.punta + dt * 0.5);
-            const lato = -d.dot(D) * verso; if (giro.dita < 0.45 && lato / Math.max(dt, 0.001) > 0.22) daGirare += -verso * lato * 9; // con il dorso della mano si spinge dall'altra parte
-          } else if (d.length() < 0.2) { if (giro.tipo === "gira") angolo += d.dot(D) * (15 + 6 * svelto); else passo += d.dot(avanti) * (2.5 + 3 * svelto); }
+          if (giro.tipo === "gira") { if (d.length() < 0.2) angolo += d.dot(D) * (15 + 6 * svelto); }
+          else if (vuole === "afferra" && d.length() < 0.2) { // mentre la mano si sta riaprendo il disegno non si muove più
+            // i primi centimetri decidono: di lato si gira, avanti e indietro si sposta. L'altra direzione resta bloccata finché non si riapre la mano
+            const lato = d.dot(D), via = d.dot(avanti); giro.lato = (giro.lato || 0) + lato; giro.via = (giro.via || 0) + via;
+            if (!giro.asse && Math.hypot(giro.lato, giro.via) > 0.02) { giro.asse = Math.abs(giro.lato) >= Math.abs(giro.via) ? "gira" : "sposta"; vibra(penna, 0.3, 20); }
+            if (giro.asse === "gira") angolo += lato * 15.7; else if (giro.asse) passo += via * (2.5 + 3 * svelto); // 20 cm = mezzo giro
+          }
         }
         if (angolo) disegno.gira(centroD, angolo);
-        if (daGirare) { const q = daGirare * (1 - Math.exp(-dt * 11)); disegno.gira(centroD, q); daGirare -= q; if (Math.abs(daGirare) < 0.002) daGirare = 0; }
         if (passo) { // il disegno si allontana lungo la linea che lo unisce agli occhi, così nella vista non si sposta di lato
           V2.copy(centroD).sub(testa).setY(0); const lontano = V2.length(), arrivo = Math.min(5, Math.max(0.45, lontano + passo)), svelta = Math.abs(passo) + 2.5 * dt, nuovo = lontano + Math.min(svelta, Math.max(-svelta, arrivo - lontano));
           let lato = lontano > 0.2 ? Math.atan2(V2.dot(D), V2.dot(avanti)) : 0; // di quanto è fuori dal centro dello sguardo
@@ -572,11 +561,11 @@ export async function avvia(app, codice) {
         }
         mosso = true; cerchio.position.copy(centroD).setY(centroD.y - basso - 0.03); cerchio.scale.set(largo, 1, largo);
       }
-      if (!disegno.tratti.size || fuga) daGirare = 0; cerchio.visible = !!((giro && giro.tipo !== "pompa") || sx || sy || daGirare); if (giro) { penna.linea.visible = false; penna.punta.visible = false; } else penna.punta.visible = !versoSe;
+      cerchio.visible = !!((giro && giro.tipo !== "pompa") || sx || sy); if (giro) { penna.linea.visible = false; penna.punta.visible = false; } else penna.punta.visible = !versoSe;
       if (giro || verdetto.v || (bersaglio() && mano && pistola(penna).ok)) { /* mentre si fa un gesto non si disegna */ }
-      else if (penna.premuto && !era && !(bersaglio() && !mano && spara(mirato(O, D)))) {
+      else if (penna.premuto && !era && !chiusa && !(bersaglio() && !mano && spara(mirato(O, D)))) {
         if (pann) { if (tasto && !vicino) { vibra(penna, 0.6, 35); tasto.azione(); } }
-        else if (disegna && !inTanica && !versoSe) gomma ? (gesto = {}) : iniziaTratto(PL);
+        else if (disegna && !inTanica && !versoSe) gomma ? (gesto = {}) : (nato = ora, iniziaTratto(PL));
       } else if (penna.premuto && disegna) { if (attivo) continua(PL, dt); }
       if (gesto && penna.premuto && !versoSe) { if (cancellaVicino(PL, gesto)) vibra(penna, 0.5, 40); }
       if ((!penna.premuto || !disegna || versoSe) && attivo) fineTratto();

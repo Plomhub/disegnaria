@@ -1,6 +1,6 @@
 // Dispetti e impostazioni: valori di partenza, limiti e testi. Usato da TV, telefoni e visore.
 // va tenuta uguale al numero ?v= in index.html: serve ad accorgersi se un dispositivo ha ancora la pagina vecchia
-export const VERSIONE = 13;
+export const VERSIONE = 14;
 export const DISPETTI = [
   { id: "colore", nome: "Colore impazzito", cosa: "Il colore cambia da solo", costo: 1, durata: 10 },
   { id: "buco", nome: "Buco nel barattolo", cosa: "Il colore cola via finché non lo tappa", costo: 1 },
