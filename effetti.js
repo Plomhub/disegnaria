@@ -53,7 +53,7 @@ export class Effetti {
   constructor(scena, gruppo) {
     this.scena = scena; this.t = 0;
     // fiamme, attaccate al disegno
-    this.fuoco = new THREE.Group(); this.fuoco.visible = false; gruppo.add(this.fuoco); this.lingue = []; this.forza = 0;
+    this.fuoco = new THREE.Group(); this.fuoco.visible = false; gruppo.add(this.fuoco); this.lingue = []; this.forza = 0; this.dritto = new THREE.Quaternion();
     const goccia = new THREE.LatheGeometry(Array.from({ length: 15 }, (_, i) => { const k = i / 14; return new THREE.Vector2(0.95 * Math.sin(Math.PI * k ** 0.62) * (1 - k * 0.45), 1.9 * k); }), 14);
     const colori = ["#ff5a1f", "#ff8c1f", "#ffd23f"].map((c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.9, fog: false, depthWrite: false }));
     for (let f = 0; f < 3; f++) for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(goccia, colori[i % 3]); m.userData = { f, a: i / 6 * 6.28 + f, r: i % 3 === 2 ? 0.15 : 0.6, g: i % 3 === 2 ? 0.6 : 1, o: Math.random() * 9 }; m.renderOrder = 2 + i % 3; m.visible = false; this.fuoco.add(m); this.lingue.push(m); }
@@ -137,7 +137,7 @@ export class Effetti {
     this.t += dt; const t = this.t;
     if (this.fuoco.visible) for (const l of this.lingue) {
       const u = l.userData, c = this.centri[u.f]; if (!c) continue; const s = (0.022 + 0.045 * this.forza) * u.g, b = 1 + 0.28 * Math.sin(t * 11 + u.o) + 0.14 * Math.sin(t * 23 + u.o * 3);
-      l.position.set(c.x + Math.cos(u.a + t * 0.8) * u.r * s, c.y - s * 0.5, c.z + Math.sin(u.a + t * 0.8) * u.r * s); l.scale.set(s, s * b * 1.25, s); l.rotation.z = 0.2 * Math.sin(t * 7 + u.o);
+      const dritto = this.dritto.copy(this.fuoco.parent.quaternion).invert(); l.position.set(Math.cos(u.a + t * 0.8) * u.r * s, -s * 0.5, Math.sin(u.a + t * 0.8) * u.r * s).applyQuaternion(dritto).add(c); l.scale.set(s, s * b * 1.25, s); l.rotation.set(0, 0, 0.2 * Math.sin(t * 7 + u.o)); l.quaternion.premultiply(dritto); // verso l'alto anche se il disegno è inclinato
     }
     for (const p of this.piccioni) if (p.visible) { const a = p.battito ? Math.sin(t * 21 + p.sfasa) * 0.85 : -0.15; p.ali[0].rotation.z = -a; p.ali[1].rotation.z = a; }
     if (this.piume.visible) {

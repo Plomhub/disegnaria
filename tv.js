@@ -65,7 +65,7 @@ export function avvia(app) {
   const mostraLampo = (html, c) => { lampo.innerHTML = html; lampo.style.setProperty("--c", c); lampo.classList.remove("vai"); void lampo.offsetWidth; lampo.classList.add("vai"); };
 
   const centro = new Centro({
-    cambio: (c) => { if (c?.ruolo === "visore") { disegno.vuota(); effetti.pulisci(); rotazione.set(0, 0, 0, 0); } stato(); },
+    cambio: (c) => { if (c?.ruolo === "visore") { disegno.vuota(); effetti.pulisci(); rotazione.azzera(); } stato(); },
     messaggio: (m, c) => {
       if (c.ruolo === "visore") daVisore(m); else if (m.t === "cmd") { if (["vista", "dispetto"].includes(m.c) || giocatori[c.chi]?.org) comando(m, c.chi); } // il resto spetta all'organizzatore
       else if (m.t === "ciao" && m.id && m.nome) { c.chi = String(m.id); giocatori[c.chi] = { nome: String(m.nome).slice(0, 14), squadra: Math.min(3, Math.max(0, m.squadra | 0)), org: !!m.org }; salva("giocatoriTV", giocatori); stato(); }
@@ -124,7 +124,7 @@ export function avvia(app) {
     }
     else if (c === "punto" || c === "moneta") { const s = S.squadre[m.i], k = c === "punto" ? "punti" : "monete"; if (s) s[k] = Math.max(0, s[k] + (m.d > 0 ? 1 : -1)); }
     else if (c === "ricentra") return centro.invia({ t: "ricentra" }, "visore");
-    else if (c === "nuova") { S = nuova(S); disegno.vuota(); effetti.pulisci(); rotazione.set(0, 0, 0, 0); }
+    else if (c === "nuova") { S = nuova(S); disegno.vuota(); effetti.pulisci(); rotazione.azzera(); }
     stato();
   }
   function daVisore(m) {
@@ -143,8 +143,8 @@ export function avvia(app) {
     if (["s", "p", "u", "clr", "rot", "boom", "acqua"].includes(m.t)) {
       if (m.t === "acqua") { disegno.sciogli(v3.fromArray(m.da).clone()); splash(); return; }
       if (m.t === "boom") { disegno.esplodi(); pernacchia(); mostraLampo("<small>Scatto d'artista!</small><strong>#@%&!</strong>", COLORI[sq()]); return; }
-      if (m.t === "rot") { rotazione.set(...m.p, m.a); return; }
-      if (m.t === "clr") rotazione.set(0, 0, 0, 0);
+      if (m.t === "rot") { rotazione.p.fromArray(m.p); rotazione.q.fromArray(m.q); return; }
+      if (m.t === "clr") rotazione.azzera();
       if (m.t === "s" && !disegno.tratti.size) inquadra();
       return disegno.ricevi(m);
     }
@@ -231,7 +231,7 @@ export function avvia(app) {
   masc.position.set(0, 0.01, -0.1); testa.add(viso, masc);
   const penna = new THREE.Group(), asta = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.007, 0.13, 10), new THREE.MeshLambertMaterial({ color: "#fff1dc" })), punta = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 8), new THREE.MeshBasicMaterial());
   asta.rotation.x = Math.PI / 2; asta.position.z = 0.07; penna.add(asta, punta); scena.add(testa, penna);
-  const avatar = { dati: null }, rotazione = new THREE.Vector4();
+  const avatar = { dati: null }, rotazione = { p: new THREE.Vector3(), q: new THREE.Quaternion(), azzera() { this.p.set(0, 0, 0); this.q.identity(); } };
 
   const vista = { base: 0, giro: 0, alto: 0.16, manuale: false }, centroV = new THREE.Vector3(0, 1.3, -0.6), meta = new THREE.Vector3(), box = new THREE.Box3(), v3 = new THREE.Vector3(), quat = new THREE.Quaternion();
   let fermaCam = false, dist = 2.2, giroV = 0, altoV = 0.16;
@@ -244,7 +244,7 @@ export function avvia(app) {
   render.setAnimationLoop(() => {
     const ora = performance.now(), dt = Math.min(0.1, (ora - prima) / 1000), k = 1 - Math.exp(-dt * 3); prima = ora;
     disegno.aggiorna(dt);
-    { const g = disegno.gruppo, f = 1 - Math.exp(-dt * 16); g.position.lerp(v3.set(rotazione.x, rotazione.y, rotazione.z), f); g.rotation.y += (rotazione.w - g.rotation.y) * f; g.updateMatrixWorld(true); }
+    { const g = disegno.gruppo, f = 1 - Math.exp(-dt * 16); g.position.lerp(rotazione.p, f); g.quaternion.slerp(rotazione.q, f); disegno.livella(); }
     disegno.scatola(box);
     let raggio = 0.45;
     if (!box.isEmpty()) { disegno.gruppo.localToWorld(box.getCenter(meta)); raggio = Math.max(0.3, box.getSize(v3).length() / 2); }

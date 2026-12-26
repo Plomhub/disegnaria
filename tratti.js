@@ -126,18 +126,18 @@ export class Tratto {
 // coordinate in decimi di millimetro, per spedirle leggere
 export const mm = (p) => [Math.round(p.x * 1e4), Math.round(p.y * 1e4), Math.round(p.z * 1e4)];
 
-const SU = new THREE.Vector3(0, 1, 0);
+const SU = new THREE.Vector3(0, 1, 0), GIU = { value: new THREE.Vector3(0, -1, 0) }, Q1 = new THREE.Quaternion(); // GIU: dov'è il basso della stanza visto dal disegno, che può essere inclinato
 // il colore che si scioglie: lo fa la scheda grafica, spostando in basso i punti dei tratti
 const TEMPO = { value: 0 }, sciolti = new Map();
 function sciolto(c, w) {
   const k = c + w; if (sciolti.has(k)) return sciolti.get(k);
   const m = new THREE.MeshLambertMaterial({ color: c, emissive: new THREE.Color(c).multiplyScalar(0.3), transparent: true }), W = { value: w };
   m.onBeforeCompile = (s) => {
-    s.uniforms.uT = TEMPO; s.uniforms.uW = W;
-    s.vertexShader = "uniform float uT; uniform float uW;\n" + s.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+    s.uniforms.uT = TEMPO; s.uniforms.uW = W; s.uniforms.uG = GIU;
+    s.vertexShader = "uniform float uT; uniform float uW; uniform vec3 uG;\n" + s.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
       float onda = 0.5 + 0.25 * sin(position.x * 41.0 + position.z * 17.0) + 0.25 * sin(position.x * 93.0 - position.z * 57.0);
       transformed -= normal * uW * smoothstep(0.35, 1.0, uT) * 0.9;
-      transformed.y -= uT * uT * (0.12 + 0.55 * onda * onda);
+      transformed += uG * uT * uT * (0.12 + 0.55 * onda * onda);
       transformed.x += sin(position.y * 30.0 + uT * 6.0) * 0.012 * uT;`);
     s.fragmentShader = "uniform float uT;\n" + s.fragmentShader.replace("#include <opaque_fragment>", "diffuseColor.a *= 1.0 - smoothstep(0.55, 1.0, uT);\n#include <opaque_fragment>");
   };
@@ -155,7 +155,7 @@ export class Disegno {
   }
   // acqua gettata da un punto della stanza: gli schizzi volano sul disegno, che si scioglie in circa un secondo
   sciogli(da) {
-    this.finisciColata(); const box = this.scatola(new THREE.Box3()), c = this.gruppo.localToWorld(box.getCenter(new THREE.Vector3())), g = box.getSize(new THREE.Vector3());
+    this.finisciColata(); const box = this.ingombro(new THREE.Box3()), c = box.getCenter(new THREE.Vector3()), g = box.getSize(new THREE.Vector3());
     for (const t of this.tratti.values()) { t.aggiorna(); t.mesh.material = sciolto(t.c, t.w); this.colate.push(t); } this.tratti.clear(); this.eta = -0.22; TEMPO.value = 0;
     this.lancia(da, c, g);
   }
@@ -165,13 +165,13 @@ export class Disegno {
     this.gocce = Array.from({ length: GOCCE }, () => { const p = da.clone(), T = 0.22 + Math.random() * 0.2, a = c.clone().add(new THREE.Vector3((Math.random() - 0.5) * g.x, (Math.random() - 0.3) * g.y, (Math.random() - 0.5) * g.x)); return { p, v: a.sub(da).divideScalar(T).add(new THREE.Vector3(0, 2 * T, 0)) }; });
     this.acqua.visible = true;
   }
-  spruzza(da) { const box = this.scatola(new THREE.Box3()); if (box.isEmpty()) return; this.lancia(da, this.gruppo.localToWorld(box.getCenter(new THREE.Vector3())), box.getSize(new THREE.Vector3())); }
+  spruzza(da) { const box = this.ingombro(new THREE.Box3()); if (box.isEmpty()) return; this.lancia(da, box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3())); }
   finisciColata() { for (const t of this.colate) { this.gruppo.remove(t.mesh); t.geo.dispose(); } this.colate = []; this.acqua.visible = false; }
   // ogni tratto schizza via dal centro, rotola e cade
   esplodi() {
     const c = this.scatola(new THREE.Box3()).getCenter(new THREE.Vector3());
     for (const t of this.tratti.values()) {
-      const m = t.punti[t.punti.length >> 1].clone(), v = m.clone().sub(c).add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.4, Math.random() - 0.5).multiplyScalar(0.3)).normalize().multiplyScalar(1 + Math.random()); v.y += 1.2;
+      const m = t.punti[t.punti.length >> 1].clone(), v = m.clone().sub(c).add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.4, Math.random() - 0.5).multiplyScalar(0.3)).normalize().multiplyScalar(1 + Math.random()); v.addScaledVector(GIU.value, -1.2);
       this.schegge.push({ mesh: t.mesh, geo: t.geo, m, v, via: new THREE.Vector3(), asse: new THREE.Vector3().randomDirection(), giri: 4 + Math.random() * 8, eta: 0 });
     }
     this.tratti.clear();
@@ -179,11 +179,13 @@ export class Disegno {
   metti(t) { this.togli(t.id); this.tratti.set(t.id, t); this.gruppo.add(t.mesh); return t; }
   lega(t) { let u = null; for (const x of this.tratti.values()) if (x !== t && x.g === t.g) u = x; u?.unisci(t); } // se è la continuazione di un altro tratto, li salda
   togli(id) { const t = this.tratti.get(id); if (!t) return; this.gruppo.remove(t.mesh); t.geo.dispose(); this.tratti.delete(id); return t; }
-  vuota() { for (const id of [...this.tratti.keys()]) this.togli(id); this.poni(0, 0, 0, 0); }
+  vuota() { for (const id of [...this.tratti.keys()]) this.togli(id); this.poni(0, 0, 0, Q1.identity()); }
   // i tratti restano nelle loro coordinate: per girare il disegno si gira il gruppo che li contiene
-  poni(x, y, z, a) { this.gruppo.position.set(x, y, z); this.gruppo.rotation.y = a; this.gruppo.updateMatrixWorld(true); }
-  sposta(v) { const p = this.gruppo.position; this.poni(p.x + v.x, p.y + v.y, p.z + v.z, this.gruppo.rotation.y); }
-  gira(centro, a) { const p = this.gruppo.position.clone().sub(centro).applyAxisAngle(SU, a).add(centro); this.poni(p.x, p.y, p.z, this.gruppo.rotation.y + a); }
+  poni(x, y, z, q) { this.gruppo.position.set(x, y, z); if (q) this.gruppo.quaternion.copy(q); this.livella(); }
+  livella() { this.gruppo.updateMatrixWorld(true); GIU.value.set(0, -1, 0).applyQuaternion(Q1.copy(this.gruppo.quaternion).invert()); }
+  sposta(v) { const p = this.gruppo.position; this.poni(p.x + v.x, p.y + v.y, p.z + v.z); }
+  ruota(centro, dq) { const g = this.gruppo; g.position.sub(centro).applyQuaternion(dq).add(centro); g.quaternion.premultiply(dq).normalize(); this.livella(); }
+  gira(centro, a) { this.ruota(centro, new THREE.Quaternion().setFromAxisAngle(SU, a)); }
   aggiorna(dt = 0) {
     for (const t of this.tratti.values()) t.aggiorna();
     if (this.acqua.visible) {
@@ -192,7 +194,7 @@ export class Disegno {
       this.acqua.material.opacity = 0.85 * (1 - Math.min(1, Math.max(0, this.eta))); if (this.eta >= 1.05) this.finisciColata();
     }
     for (const s of this.schegge) {
-      s.eta += dt; s.v.y -= 4 * dt; s.via.addScaledVector(s.v, dt); const k = Math.max(0.001, 1 - (s.eta / 1.4) ** 3);
+      s.eta += dt; s.v.addScaledVector(GIU.value, 4 * dt); s.via.addScaledVector(s.v, dt); const k = Math.max(0.001, 1 - (s.eta / 1.4) ** 3);
       s.mesh.scale.setScalar(k); s.mesh.quaternion.setFromAxisAngle(s.asse, s.giri * s.eta); s.mesh.position.copy(s.m).multiplyScalar(-k).applyQuaternion(s.mesh.quaternion).add(s.m).add(s.via);
       if (s.eta > 1.4) { this.gruppo.remove(s.mesh); s.geo.dispose(); }
     }
@@ -206,6 +208,8 @@ export class Disegno {
       if (t) for (let i = 0; i + 2 < m.p.length; i += 3) t.aggiungi(m.p[i] / 1e4, m.p[i + 1] / 1e4, m.p[i + 2] / 1e4); if (t && m.t === "s") this.lega(t);
     }
   }
+  // quanto spazio occupa nella stanza, inclinazione compresa
+  ingombro(box) { box.makeEmpty(); const v = new THREE.Vector3(), M = this.gruppo.matrixWorld; for (const t of this.tratti.values()) for (const p of t.punti) box.expandByPoint(v.copy(p).applyMatrix4(M)); return box; }
   scatola(box) { box.makeEmpty(); for (const t of this.tratti.values()) for (const p of t.punti) box.expandByPoint(p); return box; }
 }
 

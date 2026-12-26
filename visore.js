@@ -9,7 +9,7 @@ import { Effetti, pew, soffio, tuono, thwip, passetti } from "./effetti.js";
 
 const TINTE = ["#ffffff", "#ffd23f", "#ff8c42", "#f0413e", "#ff7ec8", "#a66bff", "#3f7cff", "#4fd8ff", "#3fce6a", "#9a6238", "#ffc9a0", "#0d0a14"];
 const NERO = 11; // ha un filo chiaro attorno, altrimenti sullo sfondo scuro non si vede
-const GOMMA = 0.016;
+const GOMMA = 0.016, PIENO = 0.8;
 const SPESSORI = [0.004, 0.009, 0.02];
 const LIVELLI = ["facili", "medie", "difficili"];
 
@@ -101,12 +101,13 @@ export async function avvia(app, codice) {
   });
   diversa = () => vecchia;
   function scegli(i) {
-    if (!offerta || S?.punti != null || !filo.aperto) return; parola = { p: offerta[i], punti: S.O["p" + i] }; offerta = null; posa = true; colore = 1;
+    if (!offerta || S?.punti != null || !filo.aperto) return; parola = { p: offerta[i], punti: S.O["p" + i] }; offerta = null; posa = true; colore = 1; ruota = false;
     salva("usate", [...new Set([...(leggi("usate") || []), parola.p])]);
     filo.invia({ t: "scelta", i });
   }
 
   // --- strumenti ---
+  let ruota = false, manico = null, dritta = null, tieni = null; // modalità rotazione, presa in corso, raddrizzamento in corso, dito che tiene premuto il tasto
   let sicuro = 0, tinta = 0, spessore = 1, gomma = false, destra = leggi("mancino") ? "left" : "right", attivo = null, colore = 1, coloreVisto = 1, conta = 0, coda = [];
   const seme = Math.random().toString(36).slice(2, 6), liscia = new THREE.Vector3();
   const puoDisegnare = () => S?.fase === "gioco" && !!parola && !S.pausa;
@@ -128,7 +129,7 @@ export async function avvia(app, codice) {
   function spedisci() { if (attivo && coda.length) filo.invia({ t: "p", id: attivo.id, p: coda }); coda = []; }
   function fineTratto() { spedisci(); attivo = null; }
   function togli(t) { disegno.togli(t.id); filo.invia({ t: "u", id: t.id }); }
-  const inviaRotazione = () => { const g = disegno.gruppo; filo.invia({ t: "rot", p: g.position.toArray().map((n) => Math.round(n * 1e4) / 1e4), a: Math.round(g.rotation.y * 1e4) / 1e4 }); };
+  const inviaRotazione = () => { const g = disegno.gruppo; filo.invia({ t: "rot", p: g.position.toArray().map((n) => Math.round(n * 1e4) / 1e4), q: g.quaternion.toArray().map((n) => Math.round(n * 1e4) / 1e4) }); };
   function cambiaTinta(i) { // anche a metà di un tratto: si continua con il colore nuovo
     if (i < 0 || i === tinta) return; tinta = i;
     if (attivo) { const u = attivo.punti.at(-1), g = attivo.g; spedisci(); attivo = nuovoTratto(g); attivo.aggiungi(u.x, u.y, u.z); disegno.lega(attivo); filo.invia(attivo.dati()); }
@@ -154,11 +155,11 @@ export async function avvia(app, codice) {
   }
   // --- la fuga: al disegno spuntano le gambe e corre via; se non lo si riprende, torna da solo
   function scappa() {
-    if (!disegno.tratti.size) return finitoDispetto("fuga"); fineTratto(); gesto = giro = null; const b = disegno.scatola(new THREE.Box3()), g = disegno.gruppo, c = g.localToWorld(b.getCenter(new THREE.Vector3())), m = b.getSize(new THREE.Vector3());
+    if (!disegno.tratti.size) return finitoDispetto("fuga"); fineTratto(); gesto = giro = manico = dritta = null; const b = disegno.ingombro(new THREE.Box3()), g = disegno.gruppo, c = b.getCenter(new THREE.Vector3()), m = b.getSize(new THREE.Vector3());
     fuga = { t: 0, fase: "via", da: g.position.clone(), c, sotto: Math.max(0.24, c.y - m.y / 2), largo: Math.min(0.11, Math.max(0.03, Math.hypot(m.x, m.z) * 0.18)), raggio: Math.max(0.16, m.length() / 2), dir: new THREE.Vector3(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(), s: 0, f: 0, inviato: 1, scosse: 0, verso: 0, estremo: null, ultima: 0, k: 0 };
     annuncia("Scappa! Mano da ragno e scuotila", 5000, "Scappa!"); suono(500, 950, 0.25, 0.25); if (audio) passetti(audio, audio.destination, 0.5);
   }
-  function fineFuga() { if (!fuga) return; const p = fuga.da; disegno.poni(p.x, p.y, p.z, disegno.gruppo.rotation.y); fuga = null; mosso = true; effetti.corri(null); effetti.tessi(null); filo.invia({ t: "gambe", d: null }); filo.invia({ t: "tela", da: null }); finitoDispetto("fuga"); }
+  function fineFuga() { if (!fuga) return; const p = fuga.da; disegno.poni(p.x, p.y, p.z); fuga = null; mosso = true; effetti.corri(null); effetti.tessi(null); filo.invia({ t: "gambe", d: null }); filo.invia({ t: "tela", da: null }); finitoDispetto("fuga"); }
   function accendi() { // due o tre focolai, il più possibile lontani tra loro
     const punti = [...disegno.tratti.values()].flatMap((t) => t.punti); if (!punti.length) return finitoDispetto("incendio");
     const c = [punti[Math.floor(Math.random() * punti.length)].clone()]; while (c.length < 3) { let m = null, dm = 0.12; for (const p of punti) { const d = Math.min(...c.map((x) => x.distanceTo(p))); if (d > dm) { dm = d; m = p; } } if (!m) break; c.push(m.clone()); }
@@ -171,6 +172,9 @@ export async function avvia(app, codice) {
   }
   function pulisci() { azzeraDispetti(); fineTratto(); disegno.vuota(); filo.invia({ t: "clr" }); }
   function cancellaTutto() { fineTratto(); const v = [...disegno.tratti.values()]; if (!v.length) return; v.forEach(togli); }
+  // il tasto Ruota: un tocco accende e spegne la modalità, tenuto premuto raddrizza il disegno
+  function cambiaRuota() { ruota = !ruota; if (ruota && !disegno.tratti.size) { ruota = false; annuncia("Prima disegna qualcosa", 1800); } else if (ruota) annuncia("Pizzica e muovi: il disegno gira", 2500, ""); }
+  function raddrizza() { if (!disegno.tratti.size || fuga) return; fineTratto(); manico = null; dritta = { t: 0, da: disegno.gruppo.quaternion.clone(), c: disegno.gruppo.localToWorld(disegno.scatola(new THREE.Box3()).getCenter(new THREE.Vector3())) }; }
   function scatto() { // il dito medio: il disegno esplode
     fineTratto(); disegno.esplodi(); filo.invia({ t: "boom" }); suono(300, 45, 0.6, 0.3);
   }
@@ -292,18 +296,22 @@ export async function avvia(app, codice) {
     PG.ok = true; PG.da.copy(p); PG.dir.copy(p).sub(k).normalize(); PG.pollice = t.distanceTo(k); return PG;
   }
   // pugno: tutte e quattro le dita richiuse. Nel pizzico l'indice resta quasi disteso, quindi i due non si confondono
-  function pugno(m, gia) { const x = ["index", "middle", "ring", "pinky"].map((d) => dritto(m, d)); return !x.includes(null) && (gia ? x.filter((y) => y > 0.84).length < 2 : x.every((y) => y < 0.66)); }
+  function pugno(m) { const x = ["index", "middle", "ring", "pinky"].map((d) => dritto(m, d)); return !x.includes(null) && x.every((y) => y < 0.66); }
   // mano da ragno: indice e mignolo distesi, medio e anulare chiusi
   function ragno(m, gia) { const [i, me, an, mi] = ["index", "middle", "ring", "pinky"].map((d) => dritto(m, d)); return ![i, me, an, mi].includes(null) && i > (gia ? 0.78 : 0.86) && mi > (gia ? 0.74 : 0.84) && me < (gia ? 0.9 : 0.82) && an < (gia ? 0.9 : 0.82); }
+  const ultimaC = new THREE.Vector3(), GA = new THREE.Vector3(), GF = new THREE.Vector3(), GW = new THREE.Vector3();
   function gestoMano(m, ora) {
     const [i, me, an, mi] = ["index", "middle", "ring", "pinky"].map((d) => dritto(m, d)); if ([i, me, an, mi].includes(null)) return null; const T = m.telaio;
     const si = (x, g) => x > (ora === g ? 0.82 : 0.92), no = (x, g) => x < (ora === g ? 0.86 : 0.76);
-    // come se reggesse un barattolo, con il palmo verso di sé
-    if (T.palmo > (ora === "pompa" ? 0.25 : 0.5) && m.stretta > (ora === "pompa" ? 0.012 : 0.022) && [i, me, an, mi].every((x) => x < (ora === "pompa" ? 0.97 : 0.9))) return "pompa";
-    // afferrare il disegno: mano a pugno, con il palmo che non guarda chi gioca e il pollice non alzato
-    if (pugno(m, ora === "afferra") && (ora === "afferra" || (T.palmo < 0.45 && !pollice(m)))) return "afferra";
+    // come se reggesse un barattolo, con il palmo girato bene verso di sé. In modalità rotazione solo se c'è un incendio da spegnere
+    if ((!ruota || fuochi) && T.palmo > (ora === "pompa" ? 0.25 : 0.72) && m.stretta > (ora === "pompa" ? 0.012 : 0.022) && [i, me, an, mi].every((x) => x < (ora === "pompa" ? 0.97 : 0.9))) return "pompa";
     if (m.stretta < 0.045) return null;
     if (si(me, "medio") && no(i, "medio") && no(an, "medio") && no(mi, "medio")) return "medio";
+    if ([i, me, an, mi].every((x) => si(x, "spingi"))) { // mano aperta con il palmo in avanti
+      const a = punto(m, "index-finger-phalanx-proximal", GA), b = punto(m, "pinky-finger-phalanx-proximal", GW), c = punto(m, "middle-finger-phalanx-proximal", GF), w = punto(m, "wrist", VD[0]); if (!a || !b || !c || !w) return null;
+      a.sub(b).normalize(); VD[1].copy(w).sub(testa).setY(0).normalize(); c.sub(w).normalize(); GW.crossVectors(c, a).normalize().multiplyScalar(m.lato === "left" ? 1 : -1);
+      if (GW.dot(VD[1]) > (ora === "spingi" ? 0.3 : 0.5) && c.y > (ora === "spingi" ? 0.2 : 0.45)) return "spingi";
+    }
     return null;
   }
   const vivi = () => stormo.filter((p) => ["arriva", "sale", "posa"].includes(p.fase)), bersaglio = () => vivi().length > 0;
@@ -345,9 +353,9 @@ export async function avvia(app, codice) {
   }
 
   // --- pannelli ---
-  const mini = new Pannello(0.13, 0.05, 416, 160), tavolozza = new Pannello(0.2, 0.2125, 640, 680), grande = new Pannello(1.2, 0.68, 1200, 680); scena.add(grande.mesh); scena.add(tavolozza.mesh); scena.add(mini.mesh);
+  const mini = new Pannello(0.13, 0.05, 416, 160), tavolozza = new Pannello(0.2, 0.25, 640, 800), grande = new Pannello(1.2, 0.68, 1200, 680); scena.add(grande.mesh); scena.add(tavolozza.mesh); scena.add(mini.mesh);
   const avviso = new Pannello(0.52, 0.09, 1040, 180), etichetta = new Pannello(0.17, 0.056, 544, 180); for (const p of [avviso, etichetta]) { p.mesh.visible = false; p.mesh.renderOrder = 40; scena.add(p.mesh); } avviso.mesh.material.depthTest = false; avviso.mesh.renderOrder = 70;
-  tavolozza.alto = 0.2125; mini.alto = 0.05; tavolozza.mesh.scale.setScalar(0.92);
+  tavolozza.alto = 0.25; mini.alto = 0.05; tavolozza.mesh.scale.setScalar(0.92);
   // l'orologio al polso, nello stesso stile della mano, e il fascio di luce che proietta la tavolozza
   const orologio = new THREE.Group(), quadrante = new THREE.MeshBasicMaterial({ color: "#fff1dc" });
   { const cint = new THREE.Mesh(new THREE.TorusGeometry(0.031, 0.0065, 10, 40), pelle), cassa = new THREE.Mesh(new THREE.CylinderGeometry(0.0185, 0.0205, 0.009, 28), pelle), vetro = new THREE.Mesh(new THREE.CircleGeometry(0.0145, 28).rotateX(-Math.PI / 2), quadrante);
@@ -403,8 +411,8 @@ export async function avvia(app, codice) {
   const tempo = () => { const s = Math.ceil((S?.resta || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   function disegnaTavolozza() {
     const p = tavolozza, sec = Math.ceil((S?.resta || 0) / 1000);
-    p.disegna([parola?.p, tempo(), tinta, spessore, gomma, S?.pausa, rete, S?.turno, !colore, bucato, S?.rubati, S?.O.aiuti, performance.now() < sicuro].join(), () => {
-      p.riquadro(0, 0, 640, 680, 48, COLORI[S.turno % S.O.n]); p.riquadro(8, 8, 624, 664, 41, "#3a2d5c");
+    p.disegna([parola?.p, tempo(), tinta, spessore, gomma, S?.pausa, rete, S?.turno, !colore, bucato, S?.rubati, S?.O.aiuti, performance.now() < sicuro, ruota, tieni ? Math.round(tieni.t * 30) + (tieni.fatto ? "f" : "") : ""].join(), () => {
+      p.riquadro(0, 0, 640, 800, 48, COLORI[S.turno % S.O.n]); p.riquadro(8, 8, 624, 784, 41, "#3a2d5c");
       p.scritta(parola?.p ?? "", 320, 72, 72, "#fff1dc", 600, 580);
       p.scritta(rete !== "collegato" ? "TV scollegata" : S?.pausa ? "In pausa" : bucato && aiuti() ? "Buco! Tappalo con l'indice" : !colore && aiuti() ? "Colore finito: intingi l'indice!" : `${tempo()}  ·  ${parola?.punti ?? 0} ${parola?.punti === 1 ? "punto" : "punti"}`, 320, 145, 40, sec <= 10 || (aiuti() && (!colore || bucato)) ? "#ffd23f" : "#cfc3ea", 500);
       TINTE.forEach((c, i) => {
@@ -420,8 +428,12 @@ export async function avvia(app, codice) {
       });
       const b = (id, s, x, y, w, f, on) => { const su = p.tasto(id, x, y, w, 104, f); p.riquadro(x, y, w, 104, 30, on ? "#fff1dc" : su ? "#7c69ad" : "#54447f"); p.scritta(s, x + w / 2, y + 54, 40, on ? "#1f1733" : "#fff1dc", 600, w - 24); };
       b("g", "Gomma", 382, 412, 218, () => gomma = !gomma, gomma);
-      b("x", performance.now() < sicuro ? "Sicuro?" : "Cancella tutto", 40, 530, 332, () => { if (performance.now() < sicuro) { sicuro = 0; cancellaTutto(); } else sicuro = performance.now() + 2500; }, performance.now() < sicuro);
-      b("m", "Mano", 382, 530, 218, () => { destra = destra === "right" ? "left" : "right"; salva("mancino", destra === "left"); });
+      { const su = p.tasto("r", 40, 530, 560, 104, () => { tieni = { t: 0, fatto: false }; }), k = tieni ? Math.min(1, Math.max(0, tieni.t - 0.12) / (PIENO - 0.12)) : 0, scuro = ruota ? "#1f1733" : "#fff1dc";
+        p.riquadro(40, 530, 560, 104, 30, ruota ? "#fff1dc" : su ? "#7c69ad" : "#54447f");
+        if (k > 0) { p.x.save(); p.x.beginPath(); p.x.roundRect(40, 530, 560, 104, 30); p.x.clip(); p.x.fillStyle = "#ffbc2b"; p.x.fillRect(40, 530, 560 * k, 104); p.x.restore(); }
+        p.scritta(ruota ? "Rotazione accesa" : "Ruota", 320, 568, 40, k > 0.5 ? "#1f1733" : scuro, 600, 520); p.scritta(tieni?.fatto ? "Raddrizzato" : "tieni premuto per raddrizzare", 320, 608, 26, k > 0.5 || ruota ? "#1f1733" : "#cfc3ea", 500, 520); }
+      b("x", performance.now() < sicuro ? "Sicuro?" : "Cancella tutto", 40, 648, 332, () => { if (performance.now() < sicuro) { sicuro = 0; cancellaTutto(); } else sicuro = performance.now() + 2500; }, performance.now() < sicuro);
+      b("m", "Mano", 382, 648, 218, () => { destra = destra === "right" ? "left" : "right"; salva("mancino", destra === "left"); });
     });
   }
   function disegnaGrande() {
@@ -454,7 +466,23 @@ export async function avvia(app, codice) {
 
   // --- ciclo ---
   const ray = new THREE.Raycaster(), P = new THREE.Vector3(), PL = new THREE.Vector3(), centroD = new THREE.Vector3(), VA = new THREE.Vector3(), scatola = new THREE.Box3(), O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler(-0.55, 0, 0), QT = new THREE.Quaternion().setFromEuler(E);
-  let prima = 0, inviato = 0, attesaGiro = 0, toccato = false, ultimoPan = null, fuori = 0, intinto = false, onda = 0, schizzo = 0, versoSe = false, fatto = false, nato = 0, chiusaDa = 0, verdetto = { v: 0, t: 0, fatto: false }, ticTinta = 0, passate = new Map();
+  // rotazione libera: di lato gira, in su e in giù inclina, girando il polso ruota sul piano di chi guarda
+  const QM = new THREE.Quaternion(), QF = new THREE.Quaternion(), M1 = new THREE.Vector3(), M2 = new THREE.Vector3(), SALE = new THREE.Vector3(0, 1, 0), liscio = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+  function prendi(p, sguardo) { const a = new THREE.Vector3(0, 0, -1).applyQuaternion(sguardo).setY(0).normalize(); manico = { da: p.clone(), p: p.clone(), q: null, avanti: a, destra: new THREE.Vector3(-a.z, 0, a.x), modo: null, polso: 0, mL: 0, mS: 0, c: disegno.gruppo.localToWorld(disegno.scatola(new THREE.Box3()).getCenter(new THREE.Vector3())) }; }
+  function giraConLaMano(p, q, dt) {
+    const m = manico, k = 1 - Math.exp(-dt * 18); m.q ??= q.clone(); M1.copy(m.p); m.p.lerp(p, k); M1.subVectors(m.p, M1); QF.copy(m.q).invert(); m.q.slerp(q, k); QF.premultiply(m.q); if (QF.w < 0) QF.set(-QF.x, -QF.y, -QF.z, -QF.w);
+    const torce = 2 * Math.atan2(M2.set(QF.x, QF.y, QF.z).dot(m.avanti), QF.w); if (M1.length() > 0.2 || Math.abs(torce) > 0.6) return; m.polso += torce;
+    // all'inizio della presa si capisce se si sta spostando la mano o girando il polso; l'altro movimento non conta finché non si lascia
+    if (!m.modo) { if (m.da.distanceTo(m.p) > 0.015) m.modo = "muovi"; else if (Math.abs(m.polso) > 0.2) m.modo = "polso"; else return; }
+    if (m.modo === "polso") QM.setFromAxisAngle(m.avanti, torce * 1.4);
+    else { // le piccole sbavature nell'altra direzione vengono ignorate
+      const x = M1.dot(m.destra), y = M1.y, cala = Math.exp(-dt * 6); m.mL = m.mL * cala + Math.abs(x); m.mS = m.mS * cala + Math.abs(y);
+      QM.setFromAxisAngle(SALE, x * 14 * liscio((m.mL / (m.mS + 1e-6) - 0.2) / 0.35)).multiply(QF.setFromAxisAngle(m.destra, -y * 14 * liscio((m.mS / (m.mL + 1e-6) - 0.2) / 0.35)));
+    }
+    disegno.ruota(m.c, QM); mosso = true;
+  }
+
+  let prima = 0, inviato = 0, attesaGiro = 0, toccato = false, ultimoPan = null, fuori = 0, intinto = false, onda = 0, schizzo = 0, versoSe = false, fatto = false, nato = 0, chiusaDa = 0, mossa = 0, verdetto = { v: 0, t: 0, fatto: false }, ticTinta = 0, passate = new Map();
   render.setAnimationLoop((ora, quadro) => {
     if (!render.xr.isPresenting) return;
     const dt = Math.min(0.1, (ora - prima) / 1000); prima = ora;
@@ -486,7 +514,7 @@ export async function avvia(app, codice) {
     disegnaGrande(); if (tavolozza.mesh.visible) disegnaTavolozza(); if (mini.mesh.visible) disegnaMini();
     if (penna) {
       penna.raggio.updateWorldMatrix(true, true); penna.raggio.getWorldPosition(O); penna.raggio.getWorldQuaternion(Q); D.set(0, 0, -1).applyQuaternion(Q); ray.set(O, D);
-      const r = gomma ? GOMMA : Math.max(0.006, SPESSORI[spessore]); penna.punta.scale.setScalar(r); penna.punta.material.color.set(gomma ? "#fff1dc" : TINTE[tinta]);
+      const r = ruota ? 0.01 : gomma ? GOMMA : Math.max(0.006, SPESSORI[spessore]); penna.punta.scale.setScalar(r); penna.punta.material.color.set(gomma || ruota ? "#fff1dc" : TINTE[tinta]);
       const mano = !!penna.input.hand; let tasto = null, pann = null, vicino = false;
       if (!mano) penna.punta.position.set(0, 0, -0.07);
       else if (penna.viste) { penna.punta.position.copy(penna.raggio.worldToLocal(P.copy(penna.presa))); penna.punta.updateWorldMatrix(false, false); }
@@ -511,18 +539,25 @@ export async function avvia(app, codice) {
       }
       for (const p of [tavolozza, mini, grande]) { const id = p === pann ? tasto?.id ?? null : null; if (id !== p.sopra) { p.sopra = id; if (id) vibra(penna, 0.15, 12); } }
       const chiusa = mano && penna.viste && pugno(penna); chiusaDa = chiusa ? chiusaDa + dt : 0; if (chiusa && attivo) { const t = attivo; if (ora - nato < 350) { fineTratto(); togli(t); } else if (chiusaDa > 0.2) fineTratto(); }
-      const tocco = pann && !attivo && !gesto ? 0.016 : (S?.O.pizzico || 10) / 1000;
-      const b = mano ? [] : penna.input.gamepad?.buttons || [], g = !mano ? b[0]?.value || 0 : !penna.viste ? 0 : penna.stretta < tocco ? 1 : penna.stretta < tocco + 0.007 ? 0.35 : 0, era = penna.premuto; penna.premuto = era ? g > 0.25 : g > 0.45;
+      // il tasto Ruota tenuto premuto si riempie: quando è pieno raddrizza, se si lascia prima vale come tocco
+      if (tieni) {
+        const resta = pann === tavolozza && tasto?.id === "r" && (vicino ? toccato : penna.premuto);
+        if (!resta) { if (!tieni.fatto) cambiaRuota(); tieni = null; } else if (!tieni.fatto && (tieni.t += dt) >= PIENO) { tieni.fatto = true; raddrizza(); vibra(penna, 0.7, 60); }
+      }
+      const tocco = ruota || (pann && !attivo && !gesto) ? 0.016 : (S?.O.pizzico || 10) / 1000;
+      const b = mano ? [] : penna.input.gamepad?.buttons || [], g = !mano ? b[0]?.value || 0 : !penna.viste ? 0 : penna.stretta < tocco ? 1 : penna.stretta < tocco + (manico ? 0.014 : 0.007) ? 0.35 : 0, era = penna.premuto; penna.premuto = era ? g > 0.25 : g > 0.45;
       penna.punta.getWorldPosition(P); PL.copy(P); disegno.gruppo.worldToLocal(PL);
       // con il palmo o le dita rivolti verso di sé non si disegna: è la posizione del menu del visore
       if (mano) { const t = telaio(penna); versoSe = t.ok && (t.palmo > (versoSe ? 0.35 : 0.5) || t.dita > (versoSe ? 0.35 : 0.5)); } else versoSe = false;
-      // gesti: pugno mosso di lato = gira, avanti e indietro = allontana e avvicina; barattolo pompato tre volte = acqua; dito medio = scatto d'artista
-      const vicinoTav = (pan.mesh.visible && P.distanceTo(pan.mesh.position) < 0.22) || dTanica < 0.15, puo = disegna && !attivo && !gesto && disegno.tratti.size > 0;
+      // gesti: palmo aperto in avanti = allontana e avvicina; barattolo pompato tre volte = acqua; dito medio = scatto d'artista
+      const vicinoTav = (pan.mesh.visible && P.distanceTo(pan.mesh.position) < 0.22) || dTanica < 0.15, puo = disegna && !attivo && !gesto && !manico && disegno.tratti.size > 0;
       let vuole = !puo || verdetto.v ? null : mano ? (penna.viste && penna.telaio.ok ? gestoMano(penna, giro?.tipo) : null) : (penna.input.gamepad?.buttons[1]?.value || 0) > 0.5 ? "gira" : null;
       if (vicinoTav && !giro && vuole !== "pompa") vuole = null; if (vuole === "medio" && bersaglio()) vuole = null;
       if (vuole !== "medio") fatto = false;
+      { const c = mano && penna.telaio?.ok ? penna.telaio.C : null; if (c) { mossa += ((ultimaC.distanceTo(c) / Math.max(dt, 0.001)) - mossa) * (1 - Math.exp(-dt * 14)); ultimaC.copy(c); } } // velocità della mano
       attesaGiro = vuole === (giro?.tipo ?? null) || (vuole === "medio" && fatto) ? 0 : attesaGiro + dt;
-      if (attesaGiro > (!mano ? 0 : giro ? (giro.tipo === "afferra" ? 0.15 : 0.3) : vuole === "medio" ? 0.45 : vuole === "afferra" ? 0.1 : 0.2)) {
+      if (vuole === "pompa" && !giro && mossa > 0.18) attesaGiro = 0; // il barattolo compare solo se la mano resta ferma un attimo
+      if (attesaGiro > (!mano ? 0 : giro ? 0.3 : vuole === "medio" ? 0.45 : vuole === "pompa" ? 0.35 : 0.2)) {
         attesaGiro = 0; if (giro) mosso = true; giro = null;
         if (vuole === "medio") { fatto = true; scatto(); } else if (vuole) { D.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(); giro = { tipo: vuole, avanti: D.clone(), colpi: 0, verso: 0, estremo: null, quando: ora, mano: new THREE.Vector3().copy(mano ? punto(penna, "index-finger-phalanx-proximal", V1) || P : O) }; vibra(penna); }
       }
@@ -537,7 +572,7 @@ export async function avvia(app, codice) {
         if (ora - giro.quando > 1600) { giro.colpi = 0; giro.verso = 0; giro.estremo = s; giro.quando = ora; }
         if (giro.colpi >= 3) { getta(secchio.localToWorld(V2.set(0, 0.08, 0))); giro = null; secchio.visible = false; }
       } else if (giro || sx || sy) {
-        disegno.scatola(scatola); scatola.getSize(V2); const largo = Math.max(0.15, Math.hypot(V2.x, V2.z) / 2 + 0.05), basso = V2.y / 2; disegno.gruppo.localToWorld(scatola.getCenter(centroD));
+        disegno.gruppo.localToWorld(disegno.scatola(scatola).getCenter(centroD));
         // "avanti" e "destra" (D) dipendono dallo sguardo all'inizio del gesto, non da dove è finito il disegno
         if (giro) giro.avanti.lerp(V1.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(), 1 - Math.exp(-dt * 3)).normalize(); // se ci si gira durante il gesto, la direzione segue
         const avanti = giro ? VA.copy(giro.avanti) : VA.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(); D.set(-avanti.z, 0, avanti.x);
@@ -545,12 +580,7 @@ export async function avvia(app, codice) {
         if (ora2) {
           V2.copy(giro.mano); giro.mano.lerp(ora2, 1 - Math.exp(-dt * 18)); const d = V2.subVectors(giro.mano, V2), svelto = Math.min(1, d.length() / Math.max(dt, 0.001) / 0.5); // più la mano è veloce, più rende: con calma si è precisi
           if (giro.tipo === "gira") { if (d.length() < 0.2) angolo += d.dot(D) * (15 + 6 * svelto); }
-          else if (vuole === "afferra" && d.length() < 0.2) { // mentre la mano si sta riaprendo il disegno non si muove più
-            // i primi centimetri decidono: di lato si gira, avanti e indietro si sposta. L'altra direzione resta bloccata finché non si riapre la mano
-            const lato = d.dot(D), via = d.dot(avanti); giro.lato = (giro.lato || 0) + lato; giro.via = (giro.via || 0) + via;
-            if (!giro.asse && Math.hypot(giro.lato, giro.via) > 0.02) { giro.asse = Math.abs(giro.lato) >= Math.abs(giro.via) ? "gira" : "sposta"; vibra(penna, 0.3, 20); }
-            if (giro.asse === "gira") angolo += lato * 15.7; else if (giro.asse) passo += via * (2.5 + 3 * svelto); // 20 cm = mezzo giro
-          }
+          else if (vuole === "spingi" && d.length() < 0.2) passo += d.dot(avanti) * (2.5 + 3 * svelto);
         }
         if (angolo) disegno.gira(centroD, angolo);
         if (passo) { // il disegno si allontana lungo la linea che lo unisce agli occhi, così nella vista non si sposta di lato
@@ -559,13 +589,21 @@ export async function avvia(app, codice) {
           if (giro && Math.abs(lato) > 0.35) giro.centra = true; if (giro?.centra) lato *= Math.exp(-Math.abs(passo) * 5); // solo se è molto di lato torna al centro
           V2.copy(testa).addScaledVector(avanti, Math.cos(lato) * nuovo).addScaledVector(D, Math.sin(lato) * nuovo).setY(centroD.y).sub(centroD); disegno.sposta(V2); centroD.add(V2);
         }
-        mosso = true; cerchio.position.copy(centroD).setY(centroD.y - basso - 0.03); cerchio.scale.set(largo, 1, largo);
+        mosso = true;
       }
-      cerchio.visible = !!((giro && giro.tipo !== "pompa") || sx || sy); if (giro) { penna.linea.visible = false; penna.punta.visible = false; } else penna.punta.visible = !versoSe;
+      if (ruota && !disegno.tratti.size) ruota = false;
+      if (manico && (!penna.premuto || !ruota || !disegna || fuga || giro)) { manico = null; mosso = true; }
+      if (manico) giraConLaMano(mano && punto(penna, "middle-finger-phalanx-proximal", V1) || V1.copy(O), mano ? QS.setFromRotationMatrix(K.makeBasis(penna.telaio.W, penna.telaio.A, Z.crossVectors(penna.telaio.W, penna.telaio.A))) : QS.copy(Q), dt);
+      if (dritta) { // torna com'era quando è stato disegnato
+        dritta.t = Math.min(1, dritta.t + dt / 0.35); const e = 1 - (1 - dritta.t) ** 3; QM.copy(dritta.da).slerp(QF.identity(), e).multiply(QF.copy(disegno.gruppo.quaternion).invert()); disegno.ruota(dritta.c, QM); mosso = true; if (dritta.t === 1 || !disegno.tratti.size) dritta = null;
+      }
+      cerchio.visible = !!((giro && giro.tipo !== "pompa") || sx || sy || (ruota && disegna && !fuga));
+      if (cerchio.visible) { disegno.ingombro(scatola); scatola.getSize(V2); const largo = Math.max(0.15, Math.hypot(V2.x, V2.z) / 2 + 0.05); scatola.getCenter(cerchio.position); cerchio.position.y = scatola.min.y - 0.03; cerchio.scale.set(largo, 1, largo); cerchio.material.opacity = manico || giro ? 0.95 : 0.5; }
+      if (giro) { penna.linea.visible = false; penna.punta.visible = false; } else penna.punta.visible = !versoSe;
       if (giro || verdetto.v || (bersaglio() && mano && pistola(penna).ok)) { /* mentre si fa un gesto non si disegna */ }
       else if (penna.premuto && !era && !chiusa && !(bersaglio() && !mano && spara(mirato(O, D)))) {
         if (pann) { if (tasto && !vicino) { vibra(penna, 0.6, 35); tasto.azione(); } }
-        else if (disegna && !inTanica && !versoSe) gomma ? (gesto = {}) : (nato = ora, iniziaTratto(PL));
+        else if (disegna && !inTanica && !versoSe) ruota ? (!fuga && !dritta && prendi(mano && punto(penna, "middle-finger-phalanx-proximal", V1) || O, testaQ), vibra(penna, 0.4, 25)) : gomma ? (gesto = {}) : (nato = ora, iniziaTratto(PL));
       } else if (penna.premuto && disegna) { if (attivo) continua(PL, dt); }
       if (gesto && penna.premuto && !versoSe) { if (cancellaVicino(PL, gesto)) vibra(penna, 0.5, 40); }
       if ((!penna.premuto || !disegna || versoSe) && attivo) fineTratto();
@@ -639,7 +677,7 @@ export async function avvia(app, codice) {
       const g = fuga, corre = g.fase === "via" && g.t > 0.9; g.t += dt; g.k = Math.min(1, g.t / 0.5); let y = Math.atan2(g.dir.x, g.dir.z) - (g.fase === "via" ? Math.cos(g.t * 2.1) * 0.75 * Math.min(1, g.t) : 0);
       if (corre) { g.s += dt * Math.min(3.6, 0.8 + (g.t - 0.9) * 2.6) * Math.max(0, 1 - g.s / 7.6); g.f += dt * 15; } else if (g.fase === "via") g.f += dt * 5;
       if (g.fase === "torna" || g.fase === "tirato") { y += g.fase === "torna" ? Math.PI : 0; g.f += dt * 17; g.s = Math.max(0, g.s - dt * (g.fase === "torna" ? 7 : 11)); }
-      const zig = g.fase === "via" ? Math.sin(g.t * 2.1) * Math.min(0.5, g.s * 0.12) : 0, salto = Math.abs(Math.sin(g.f)) * 0.045 * g.k; DX.copy(g.da).addScaledVector(g.dir, g.s); DX.x += -g.dir.z * zig; DX.z += g.dir.x * zig; DX.y += salto; disegno.poni(DX.x, DX.y, DX.z, disegno.gruppo.rotation.y); mosso = true;
+      const zig = g.fase === "via" ? Math.sin(g.t * 2.1) * Math.min(0.5, g.s * 0.12) : 0, salto = Math.abs(Math.sin(g.f)) * 0.045 * g.k; DX.copy(g.da).addScaledVector(g.dir, g.s); DX.x += -g.dir.z * zig; DX.z += g.dir.x * zig; DX.y += salto; disegno.poni(DX.x, DX.y, DX.z); mosso = true;
       DP.copy(g.c).add(DX).sub(g.da); const dati = { x: tre(DP.x), z: tre(DP.z), h: tre(g.sotto + salto), l: g.largo, y: tre(y), f: tre(g.f), k: tre(g.k) }; effetti.corri(dati); // DP: centro del disegno adesso
       // la ragnatela: mano da ragno scossa avanti e indietro
       const nuda = penna?.input.hand, su = g.fase === "via" && penna && (nuda ? penna.viste && penna.telaio?.ok && ragno(penna, g.verso !== 0) : false);
