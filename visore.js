@@ -7,7 +7,9 @@ import { chiediCodice } from "./gioco.js";
 import { VERSIONE, batticuore } from "./opzioni.js";
 import { Effetti, pew, soffio, tuono, thwip, passetti } from "./effetti.js";
 
-const TINTE = ["#ffffff", "#ffd23f", "#ff8c42", "#f0413e", "#ff7ec8", "#a66bff", "#3f7cff", "#4fd8ff", "#3fce6a", "#9a6238"];
+const TINTE = ["#ffffff", "#ffd23f", "#ff8c42", "#f0413e", "#ff7ec8", "#a66bff", "#3f7cff", "#4fd8ff", "#3fce6a", "#9a6238", "#ffc9a0", "#0d0a14"];
+const NERO = 11; // ha un filo chiaro attorno, altrimenti sullo sfondo scuro non si vede
+const GOMMA = 0.016;
 const SPESSORI = [0.004, 0.009, 0.02];
 const LIVELLI = ["facili", "medie", "difficili"];
 
@@ -76,7 +78,7 @@ export async function avvia(app, codice) {
   const testa = new THREE.Vector3(), testaQ = new THREE.Quaternion();
 
   // --- partita ---
-  let S = null, vecchia = false, ricevuto = 0, battito = -1, parola = null, offerta = null, chiuse = [], annulli = [], posa = true;
+  let S = null, vecchia = false, ricevuto = 0, battito = -1, parola = null, offerta = null, chiuse = [], posa = true;
   const filo = new Filo(codice, "visore", {
     stato: (s) => { rete = s; pagina(); if (s === "collegato") { filo.invia({ t: "clr" }); for (const t of disegno.tratti.values()) filo.invia(t.dati()); inviaRotazione(); } },
     messaggio: (m) => {
@@ -105,7 +107,7 @@ export async function avvia(app, codice) {
   }
 
   // --- strumenti ---
-  let tinta = 0, spessore = 1, gomma = false, destra = leggi("mancino") ? "left" : "right", attivo = null, colore = 1, coloreVisto = 1, conta = 0, coda = [];
+  let sicuro = 0, tinta = 0, spessore = 1, gomma = false, destra = leggi("mancino") ? "left" : "right", attivo = null, colore = 1, coloreVisto = 1, conta = 0, coda = [];
   const seme = Math.random().toString(36).slice(2, 6), liscia = new THREE.Vector3();
   const puoDisegnare = () => S?.fase === "gioco" && !!parola && !S.pausa;
   function nuovoTratto(g) { const t = new Tratto({ id: seme + ++conta, g: g ?? seme + conta, c: TINTE[tinta], w: SPESSORI[spessore] }); disegno.metti(t); return t; }
@@ -115,7 +117,7 @@ export async function avvia(app, codice) {
     o.frequency.setValueAtTime(da, t); o.frequency.exponentialRampToValueAtTime(a, t + dura); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dura); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dura);
   }
   const finito = () => suono(220, 110, 0.25);
-  function iniziaTratto(p) { if (colore <= 0) return finito(); liscia.copy(p); attivo = nuovoTratto(); attivo.aggiungi(p.x, p.y, p.z); filo.invia(attivo.dati()); annulli.push({ tipo: "tratto", g: attivo.g }); }
+  function iniziaTratto(p) { if (colore <= 0) return finito(); liscia.copy(p); attivo = nuovoTratto(); attivo.aggiungi(p.x, p.y, p.z); filo.invia(attivo.dati()); }
   function continua(p, dt) {
     const corsa = liscia.distanceTo(p) / Math.max(dt, 0.001); liscia.lerp(p, 1 - Math.exp(-dt * Math.min(36, 11 + corsa * 34))); const u = attivo.punti.at(-1);
     if (liscia.distanceTo(u) < 0.005) return;
@@ -134,11 +136,11 @@ export async function avvia(app, codice) {
   // --- dispetti ---
   const effetti = new Effetti(scena, disegno.gruppo), libero = (i) => !(S?.rubati || []).includes(i), finitoDispetto = (id) => filo.invia({ t: "finito", id });
   let fulmine = 0, bucato = false, fuochi = null, grazia = 0, stormo = [], fuga = null, cacca = null, gesto = null, giro = null, mosso = false, colpoPistola = { max: 0, pronto: false, mira: 0 }, avvisoT = "", avvisoFino = 0;
-  const annuncia = (t, ms = 3500) => { avvisoT = t; avvisoFino = performance.now() + ms; };
+  const annuncia = (t, ms = 3500, breve = t) => { avvisoT = S?.O.aiuti === 0 ? breve : t; avvisoFino = performance.now() + ms; };
   function azzeraDispetti() { if (fuga) { fuga = null; filo.invia({ t: "gambe", d: null }); filo.invia({ t: "tela", da: null }); } bucato = false; fuochi = cacca = null; stormo = []; grazia = 0; effetti.pulisci(); }
   function subisci({ id }) {
     if (!parola) return finitoDispetto(id);
-    if (id === "buco") { bucato = true; annuncia("Buco nel barattolo! Tappalo con l'indice"); suono(600, 250, 0.4); }
+    if (id === "buco") { bucato = true; annuncia("Buco nel barattolo! Tappalo con l'indice", 3500, "Buco nel barattolo!"); suono(600, 250, 0.4); }
     if (id === "colore") { annuncia("Colore impazzito!"); suono(400, 900, 0.3); }
     if (id === "furto" || id === "furtotutto") { annuncia(id === "furto" ? "Rubata metà dei colori!" : "Ti resta solo il bianco!"); suono(350, 200, 0.4); }
     if (id === "fulmine") { annuncia("Fulmine! Addio tavolozza"); effetti.colpisci(orologio.visible ? orologio.position.clone() : testa.clone().add(new THREE.Vector3(0, -0.4, -0.3))); if (audio) tuono(audio, audio.destination, 0.8); }
@@ -147,54 +149,64 @@ export async function avvia(app, codice) {
     if (id === "piccione") { // tre piccioni da tre direzioni, con velocità un po' diverse
       const ord = [0, 1, 2].sort(() => Math.random() - 0.5);
       stormo = [-0.85, 0, 0.85].map((lato, i) => { const d = new THREE.Vector3(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), lato + (Math.random() - 0.5) * 0.35); return { i, fase: "arriva", t: 0, d, p: testa.clone().addScaledVector(d, 7).setY(testa.y + 0.9 + Math.random() * 0.8), y: 0, inviato: i * 0.017, v: [1.15, 1, 0.87][ord[i]] * [1, 1.6, 2.2, 2.9, 3.6][(S.O.svelti || 3) - 1], o: Math.random() * 6 }; });
-      for (const p of effetti.piccioni) p.visible = true; annuncia("Tre piccioni in arrivo! Sparagli", 4500); suono(330, 280, 0.35, 0.3);
+      for (const p of effetti.piccioni) p.visible = true; annuncia("Tre piccioni in arrivo! Sparagli", 4500, "Piccioni!"); suono(330, 280, 0.35, 0.3);
     }
   }
   // --- la fuga: al disegno spuntano le gambe e corre via; se non lo si riprende, torna da solo
   function scappa() {
     if (!disegno.tratti.size) return finitoDispetto("fuga"); fineTratto(); gesto = giro = null; const b = disegno.scatola(new THREE.Box3()), g = disegno.gruppo, c = g.localToWorld(b.getCenter(new THREE.Vector3())), m = b.getSize(new THREE.Vector3());
     fuga = { t: 0, fase: "via", da: g.position.clone(), c, sotto: Math.max(0.24, c.y - m.y / 2), largo: Math.min(0.11, Math.max(0.03, Math.hypot(m.x, m.z) * 0.18)), raggio: Math.max(0.16, m.length() / 2), dir: new THREE.Vector3(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(), s: 0, f: 0, inviato: 1, scosse: 0, verso: 0, estremo: null, ultima: 0, k: 0 };
-    annuncia("Scappa! Mano da ragno e scuotila", 5000); suono(500, 950, 0.25, 0.25); if (audio) passetti(audio, audio.destination, 0.5);
+    annuncia("Scappa! Mano da ragno e scuotila", 5000, "Scappa!"); suono(500, 950, 0.25, 0.25); if (audio) passetti(audio, audio.destination, 0.5);
   }
   function fineFuga() { if (!fuga) return; const p = fuga.da; disegno.poni(p.x, p.y, p.z, disegno.gruppo.rotation.y); fuga = null; mosso = true; effetti.corri(null); effetti.tessi(null); filo.invia({ t: "gambe", d: null }); filo.invia({ t: "tela", da: null }); finitoDispetto("fuga"); }
   function accendi() { // due o tre focolai, il più possibile lontani tra loro
     const punti = [...disegno.tratti.values()].flatMap((t) => t.punti); if (!punti.length) return finitoDispetto("incendio");
     const c = [punti[Math.floor(Math.random() * punti.length)].clone()]; while (c.length < 3) { let m = null, dm = 0.12; for (const p of punti) { const d = Math.min(...c.map((x) => x.distanceTo(p))); if (d > dm) { dm = d; m = p; } } if (!m) break; c.push(m.clone()); }
-    fuochi = { c, t: 0, inviato: 0 }; effetti.accendi(c); filo.invia({ t: "fuoco", p: c.flatMap(mm) }); annuncia("Al fuoco! Getta l'acqua", 4500); fruscio(0.8, 0.3);
+    fuochi = { c, t: 0, inviato: 0 }; effetti.accendi(c); filo.invia({ t: "fuoco", p: c.flatMap(mm) }); annuncia("Al fuoco! Getta l'acqua", 4500, "Al fuoco!"); fruscio(0.8, 0.3);
   }
-  function brucia() { // le parti vicine ai focolai spariscono; "Annulla" non le riporta
+  function brucia() { // le parti vicine ai focolai spariscono
     fineTratto(); const R = 0.095, c = fuochi.c; fuochi = null; effetti.spegni(); filo.invia({ t: "spegni" });
-    for (const t of [...disegno.tratti.values()]) {
-      const vivi = t.punti.map((p) => !c.some((x) => x.distanceTo(p) < R + t.w)); if (vivi.every(Boolean)) continue; togli(t); let pezzo = [];
-      const chiudi = () => { if (pezzo.length > 1) { const n = new Tratto({ id: seme + ++conta, g: t.g, c: t.c, w: t.w }); pezzo.forEach((p) => n.aggiungi(p.x, p.y, p.z)); disegno.metti(n); disegno.lega(n); filo.invia(n.dati()); } pezzo = []; };
-      t.punti.forEach((p, i) => { if (vivi[i]) pezzo.push(p); else chiudi(); }); chiudi();
-    }
+    ritaglia(c.map((x) => ({ c: x, r: R })));
     finitoDispetto("incendio"); suono(200, 60, 0.6, 0.3);
   }
-  function pulisci() { azzeraDispetti(); fineTratto(); disegno.vuota(); annulli = []; filo.invia({ t: "clr" }); }
-  function cancellaTutto() { fineTratto(); const v = [...disegno.tratti.values()]; if (!v.length) return; v.forEach(togli); annulli.push({ tipo: "tolti", dati: v.map((t) => t.dati()) }); }
-  function scatto() { // il dito medio: il disegno esplode, "Annulla" lo riporta
-    fineTratto(); annulli.push({ tipo: "tolti", dati: [...disegno.tratti.values()].map((t) => t.dati()) }); disegno.esplodi(); filo.invia({ t: "boom" }); suono(300, 45, 0.6, 0.3);
+  function pulisci() { azzeraDispetti(); fineTratto(); disegno.vuota(); filo.invia({ t: "clr" }); }
+  function cancellaTutto() { fineTratto(); const v = [...disegno.tratti.values()]; if (!v.length) return; v.forEach(togli); }
+  function scatto() { // il dito medio: il disegno esplode
+    fineTratto(); disegno.esplodi(); filo.invia({ t: "boom" }); suono(300, 45, 0.6, 0.3);
   }
-  function getta(da) { // l'acqua scioglie il disegno; "Annulla" lo riporta. Se c'è un incendio, invece, lo spegne e basta
+  function getta(da) { // l'acqua scioglie il disegno. Se c'è un incendio, invece, lo spegne e basta
     if (fuochi || performance.now() < grazia) {
       if (fuochi) { finitoDispetto("incendio"); annuncia("Incendio spento!", 2000); } fuochi = null; grazia = performance.now() + 2000; effetti.spegni(); disegno.spruzza(da.clone()); filo.invia({ t: "spegni", da: da.toArray().map((n) => Math.round(n * 1000) / 1000) }); fruscio(0.9, 0.35); return;
     }
-    fineTratto(); annulli.push({ tipo: "tolti", dati: [...disegno.tratti.values()].map((t) => t.dati()) }); disegno.sciogli(da.clone()); filo.invia({ t: "acqua", da: da.toArray().map((n) => Math.round(n * 1000) / 1000) }); fruscio(0.9, 0.35);
+    fineTratto(); disegno.sciogli(da.clone()); filo.invia({ t: "acqua", da: da.toArray().map((n) => Math.round(n * 1000) / 1000) }); fruscio(0.9, 0.35);
   }
   function fruscio(dura, vol) { // rumore d'acqua
     if (audio?.state !== "running") return; const t = audio.currentTime, b = audio.createBuffer(1, Math.ceil(audio.sampleRate * dura), audio.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     const n = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain(); n.buffer = b; f.type = "bandpass"; f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(1800, t + dura * 0.3); f.frequency.exponentialRampToValueAtTime(400, t + dura);
     g.gain.setValueAtTime(0.01, t); g.gain.exponentialRampToValueAtTime(vol, t + dura * 0.25); g.gain.exponentialRampToValueAtTime(0.001, t + dura); n.connect(f).connect(g).connect(audio.destination); n.start(t);
   }
-  function annulla() {
-    fineTratto(); const a = annulli.pop(); if (!a) return;
-    if (a.tipo === "tratto") [...disegno.tratti.values()].filter((t) => t.g === a.g).forEach(togli);
-    else a.dati.forEach((d) => { disegno.ricevi(d); filo.invia(d); });
+  // toglie dai tratti solo quello che sta dentro le sfere {c, r}; il resto rimane, tagliato di netto
+  const S1 = new THREE.Vector3(), S2 = new THREE.Vector3();
+  function ritaglia(sfere) {
+    let tolto = false;
+    for (const t of [...disegno.tratti.values()]) {
+      const p = t.punti, dentro = (q) => sfere.some((s) => s.c.distanceToSquared(q) < (s.r + t.w) ** 2);
+      const passa = (a, b) => sfere.some((s) => { S1.copy(b).sub(a); const l = S1.lengthSq(), k = l ? Math.min(1, Math.max(0, S2.copy(s.c).sub(a).dot(S1) / l)) : 0; return S2.copy(a).addScaledVector(S1, k).distanceToSquared(s.c) < (s.r + t.w) ** 2; });
+      if (!(p.length === 1 ? dentro(p[0]) : p.some((q, i) => i && passa(p[i - 1], q)))) continue;
+      t.aggiorna(); tolto = true; const pezzi = []; let pezzo = null; const metti = (q, i) => { if (dentro(q)) pezzo = null; else { if (!pezzo) pezzi.push(pezzo = { da: i, p: [] }); pezzo.p.push(q); pezzo.a = i; } };
+      p.forEach((q, i) => { if (i && passa(p[i - 1], q)) { const n = Math.ceil(q.distanceTo(p[i - 1]) / 0.004); for (let k = 1; k < n; k++) metti(p[i - 1].clone().lerp(q, k / n), i - 1 + k / n); } metti(q, i); });
+      togli(t);
+      for (const z of pezzi) {
+        if (z.p.length < 2) continue; const i = Math.floor(z.da), n = new Tratto({ id: seme + ++conta, g: t.g, c: t.c, w: t.w, k: (z.da > 0 || t.segue ? 1 : 0) | (z.a < p.length - 1 || t.prosegue ? 2 : 0), v: t.ritmo[i], o: t.inizio + t.arco[i] });
+        z.p.forEach((q) => n.aggiungi(q.x, q.y, q.z)); disegno.metti(n); filo.invia(n.dati());
+      }
+    }
+    return tolto;
   }
-  function cancellaVicino(p, gesto) {
-    const colpiti = new Set([...disegno.tratti.values()].filter((t) => t.vicino(p, 0.02)).map((t) => t.g)); if (!colpiti.size) return false;
-    const via = [...disegno.tratti.values()].filter((t) => colpiti.has(t.g)); via.forEach(togli); gesto.push(...via.map((t) => t.dati())); return true;
+  // la gomma: cancella dove passa, anche tra una lettura e l'altra se la mano è veloce
+  function cancellaVicino(p, g) {
+    const adesso = performance.now(); if (g.quando && adesso - g.quando < 35) return false; g.quando = adesso; const da = g.da || p.clone(), n = Math.min(12, Math.ceil(da.distanceTo(p) / 0.02)), sfere = [{ c: p.clone(), r: GOMMA }];
+    for (let k = 1; k < n; k++) sfere.push({ c: da.clone().lerp(p, k / n), r: GOMMA }); g.da = p.clone(); return ritaglia(sfere);
   }
 
   // --- mani nude: sagoma semitrasparente con il bordo chiaro ---
@@ -345,9 +357,9 @@ export async function avvia(app, codice) {
   }
 
   // --- pannelli ---
-  const mini = new Pannello(0.13, 0.05, 416, 160), tavolozza = new Pannello(0.2, 0.25, 640, 800), grande = new Pannello(1.2, 0.68, 1200, 680); scena.add(grande.mesh); scena.add(tavolozza.mesh); scena.add(mini.mesh);
+  const mini = new Pannello(0.13, 0.05, 416, 160), tavolozza = new Pannello(0.2, 0.2125, 640, 680), grande = new Pannello(1.2, 0.68, 1200, 680); scena.add(grande.mesh); scena.add(tavolozza.mesh); scena.add(mini.mesh);
   const avviso = new Pannello(0.52, 0.09, 1040, 180), etichetta = new Pannello(0.17, 0.056, 544, 180); for (const p of [avviso, etichetta]) { p.mesh.visible = false; p.mesh.renderOrder = 40; scena.add(p.mesh); } avviso.mesh.material.depthTest = false; avviso.mesh.renderOrder = 70;
-  tavolozza.alto = 0.25; mini.alto = 0.05; tavolozza.mesh.scale.setScalar(0.92);
+  tavolozza.alto = 0.2125; mini.alto = 0.05; tavolozza.mesh.scale.setScalar(0.92);
   // l'orologio al polso, nello stesso stile della mano, e il fascio di luce che proietta la tavolozza
   const orologio = new THREE.Group(), quadrante = new THREE.MeshBasicMaterial({ color: "#fff1dc" });
   { const cint = new THREE.Mesh(new THREE.TorusGeometry(0.031, 0.0065, 10, 40), pelle), cassa = new THREE.Mesh(new THREE.CylinderGeometry(0.0185, 0.0205, 0.009, 28), pelle), vetro = new THREE.Mesh(new THREE.CircleGeometry(0.0145, 28).rotateX(-Math.PI / 2), quadrante);
@@ -399,28 +411,29 @@ export async function avvia(app, codice) {
   }
   const BIANCO = new THREE.Color("#ffffff");
   const disegnaMini = () => mini.disegna("m", () => { const su = mini.tasto("r", 0, 0, 416, 160, () => { posa = true; }); mini.riquadro(0, 0, 416, 160, 44, su ? "#fff1dc" : "#54447f"); mini.scritta("Ricentra", 208, 84, 64, su ? "#1f1733" : "#fff1dc"); });
+  const aiuti = () => S?.O.aiuti !== 0;
   const tempo = () => { const s = Math.ceil((S?.resta || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   function disegnaTavolozza() {
     const p = tavolozza, sec = Math.ceil((S?.resta || 0) / 1000);
-    p.disegna([parola?.p, tempo(), tinta, spessore, gomma, S?.pausa, rete, S?.turno, !colore, bucato, S?.rubati].join(), () => {
-      p.riquadro(0, 0, 640, 800, 48, COLORI[S.turno % S.O.n]); p.riquadro(8, 8, 624, 784, 41, "#3a2d5c");
+    p.disegna([parola?.p, tempo(), tinta, spessore, gomma, S?.pausa, rete, S?.turno, !colore, bucato, S?.rubati, S?.O.aiuti, performance.now() < sicuro].join(), () => {
+      p.riquadro(0, 0, 640, 680, 48, COLORI[S.turno % S.O.n]); p.riquadro(8, 8, 624, 664, 41, "#3a2d5c");
       p.scritta(parola?.p ?? "", 320, 72, 72, "#fff1dc", 600, 580);
-      p.scritta(rete !== "collegato" ? "TV scollegata" : S?.pausa ? "In pausa" : bucato ? "Buco! Tappalo con l'indice" : !colore ? "Colore finito: intingi l'indice!" : `${tempo()}  ·  ${parola?.punti ?? 0} ${parola?.punti === 1 ? "punto" : "punti"}`, 320, 145, 40, sec <= 10 || !colore || bucato ? "#ffd23f" : "#cfc3ea", 500);
+      p.scritta(rete !== "collegato" ? "TV scollegata" : S?.pausa ? "In pausa" : bucato && aiuti() ? "Buco! Tappalo con l'indice" : !colore && aiuti() ? "Colore finito: intingi l'indice!" : `${tempo()}  ·  ${parola?.punti ?? 0} ${parola?.punti === 1 ? "punto" : "punti"}`, 320, 145, 40, sec <= 10 || (aiuti() && (!colore || bucato)) ? "#ffd23f" : "#cfc3ea", 500);
       TINTE.forEach((c, i) => {
-        const x = 40 + (i % 5) * 114, y = 195 + Math.floor(i / 5) * 114, qui = libero(i), su = qui && p.tasto("c" + i, x, y, 104, 104, () => { cambiaTinta(i); gomma = false; });
-        if (!qui) { p.riquadro(x + 12, y + 12, 80, 80, 24, "#1f1733"); p.x.strokeStyle = "#7c69ad"; p.x.lineWidth = 7; p.x.lineCap = "round"; p.x.beginPath(); p.x.moveTo(x + 36, y + 36); p.x.lineTo(x + 68, y + 68); p.x.moveTo(x + 68, y + 36); p.x.lineTo(x + 36, y + 68); p.x.stroke(); return; }
-        if (!gomma && i === tinta) p.riquadro(x, y, 104, 104, 34, "#fff1dc"); else if (su) p.riquadro(x, y, 104, 104, 34, "#7c69ad");
-        p.riquadro(x + 12, y + 12, 80, 80, 24, "#1f1733"); p.riquadro(x + 16, y + 16, 72, 72, 21, c);
+        const x = 38 + (i % 6) * 95, y = 190 + Math.floor(i / 6) * 102, qui = libero(i), su = qui && p.tasto("c" + i, x, y, 90, 96, () => { cambiaTinta(i); gomma = false; });
+        if (!qui) { p.riquadro(x + 8, y + 11, 74, 74, 22, "#1f1733"); p.x.strokeStyle = "#7c69ad"; p.x.lineWidth = 7; p.x.lineCap = "round"; p.x.beginPath(); p.x.moveTo(x + 31, y + 34); p.x.lineTo(x + 59, y + 62); p.x.moveTo(x + 59, y + 34); p.x.lineTo(x + 31, y + 62); p.x.stroke(); return; }
+        if (!gomma && i === tinta) p.riquadro(x, y + 3, 90, 90, 30, "#fff1dc"); else if (su) p.riquadro(x, y + 3, 90, 90, 30, "#7c69ad");
+        p.riquadro(x + 8, y + 11, 74, 74, 22, i === NERO ? "#b9add6" : "#1f1733"); p.riquadro(x + 12, y + 15, 66, 66, 19, c);
       });
       SPESSORI.forEach((_, i) => {
-        const x = 40 + i * 114, su = p.tasto("s" + i, x, 440, 104, 104, () => { spessore = i; gomma = false; });
-        p.riquadro(x, 440, 104, 104, 30, !gomma && i === spessore ? "#fff1dc" : su ? "#7c69ad" : "#54447f");
-        p.x.fillStyle = !gomma && i === spessore ? "#1f1733" : "#fff1dc"; p.x.beginPath(); p.x.arc(x + 52, 492, [9, 19, 36][i], 0, 7); p.x.fill();
+        const x = 40 + i * 114, su = p.tasto("s" + i, x, 412, 104, 104, () => { spessore = i; gomma = false; });
+        p.riquadro(x, 412, 104, 104, 30, !gomma && i === spessore ? "#fff1dc" : su ? "#7c69ad" : "#54447f");
+        p.x.fillStyle = !gomma && i === spessore ? "#1f1733" : "#fff1dc"; p.x.beginPath(); p.x.arc(x + 52, 464, [9, 19, 36][i], 0, 7); p.x.fill();
       });
       const b = (id, s, x, y, w, f, on) => { const su = p.tasto(id, x, y, w, 104, f); p.riquadro(x, y, w, 104, 30, on ? "#fff1dc" : su ? "#7c69ad" : "#54447f"); p.scritta(s, x + w / 2, y + 54, 40, on ? "#1f1733" : "#fff1dc", 600, w - 24); };
-      b("g", "Gomma", 382, 440, 218, () => gomma = !gomma, gomma);
-      b("a", "Annulla", 40, 558, 275, annulla); b("x", "Cancella tutto", 325, 558, 275, cancellaTutto);
-      b("m", "Cambia mano", 40, 676, 560, () => { destra = destra === "right" ? "left" : "right"; salva("mancino", destra === "left"); });
+      b("g", "Gomma", 382, 412, 218, () => gomma = !gomma, gomma);
+      b("x", performance.now() < sicuro ? "Sicuro?" : "Cancella tutto", 40, 530, 332, () => { if (performance.now() < sicuro) { sicuro = 0; cancellaTutto(); } else sicuro = performance.now() + 2500; }, performance.now() < sicuro);
+      b("m", "Mano", 382, 530, 218, () => { destra = destra === "right" ? "left" : "right"; salva("mancino", destra === "left"); });
     });
   }
   function disegnaGrande() {
@@ -485,7 +498,7 @@ export async function avvia(app, codice) {
     disegnaGrande(); if (tavolozza.mesh.visible) disegnaTavolozza(); if (mini.mesh.visible) disegnaMini();
     if (penna) {
       penna.raggio.updateWorldMatrix(true, true); penna.raggio.getWorldPosition(O); penna.raggio.getWorldQuaternion(Q); D.set(0, 0, -1).applyQuaternion(Q); ray.set(O, D);
-      const r = gomma ? 0.02 : Math.max(0.006, SPESSORI[spessore]); penna.punta.scale.setScalar(r); penna.punta.material.color.set(gomma ? "#fff1dc" : TINTE[tinta]);
+      const r = gomma ? GOMMA : Math.max(0.006, SPESSORI[spessore]); penna.punta.scale.setScalar(r); penna.punta.material.color.set(gomma ? "#fff1dc" : TINTE[tinta]);
       const mano = !!penna.input.hand; let tasto = null, pann = null, vicino = false;
       if (!mano) penna.punta.position.set(0, 0, -0.07);
       else if (penna.viste) { penna.punta.position.copy(penna.raggio.worldToLocal(P.copy(penna.presa))); penna.punta.updateWorldMatrix(false, false); }
@@ -496,7 +509,7 @@ export async function avvia(app, codice) {
         if (!intinto && !attivo && lato < 0.038 && q.y < 0.076 && q.y > 0) { intinto = true; if (bucato) { bucato = false; finitoDispetto("buco"); annuncia("Buco tappato!", 1800); } if (colore < 1) { colore = Math.min(1, colore + 1 / (S?.O.immersioni || 4)); onda = 1; suono(260 + colore * 260, 620 + colore * 500, 0.14); vibra(penna, 0.6, 50); } }
         else if (intinto && (lato > 0.052 || q.y > 0.094)) intinto = false;
       } else intinto = false;
-      const LX = pan === mini ? 0.13 : 0.2, LY = pan === mini ? 0.05 : 0.25;
+      const LX = pan === mini ? 0.13 : 0.2, LY = pan.alto;
       // con le dita la tavolozza si tocca con la punta dell'indice
       if (mano && penna.viste && !attivo && !gesto && !inTanica && pan.mesh.visible) {
         const q = pan.mesh.worldToLocal(V1.copy(penna.indice)), dentro = Math.abs(q.x) < LX / 2 + 0.015 && Math.abs(q.y) < LY / 2 + 0.015 && Math.abs(q.z) < 0.07;
@@ -509,7 +522,8 @@ export async function avvia(app, codice) {
         if (h) { pann = p; tasto = p.trova(h.uv); penna.linea.visible = true; penna.linea.scale.z = h.distance; }
       }
       for (const p of [tavolozza, mini, grande]) { const id = p === pann ? tasto?.id ?? null : null; if (id !== p.sopra) { p.sopra = id; if (id) vibra(penna, 0.15, 12); } }
-      const b = mano ? [] : penna.input.gamepad?.buttons || [], g = !mano ? b[0]?.value || 0 : !penna.viste ? 0 : penna.stretta < 0.016 ? 1 : penna.stretta < 0.03 ? 0.35 : 0, era = penna.premuto; penna.premuto = era ? g > 0.25 : g > 0.45;
+      const tocco = pann && !attivo && !gesto ? 0.016 : (S?.O.pizzico || 10) / 1000;
+      const b = mano ? [] : penna.input.gamepad?.buttons || [], g = !mano ? b[0]?.value || 0 : !penna.viste ? 0 : penna.stretta < tocco ? 1 : penna.stretta < tocco + 0.007 ? 0.35 : 0, era = penna.premuto; penna.premuto = era ? g > 0.25 : g > 0.45;
       penna.punta.getWorldPosition(P); PL.copy(P); disegno.gruppo.worldToLocal(PL);
       // con il palmo o le dita rivolti verso di sé non si disegna: è la posizione del menu del visore
       if (mano) { const t = telaio(penna); versoSe = t.ok && (t.palmo > (versoSe ? 0.35 : 0.5) || t.dita > (versoSe ? 0.35 : 0.5)); } else versoSe = false;
@@ -562,13 +576,12 @@ export async function avvia(app, codice) {
       if (giro || verdetto.v || (bersaglio() && mano && pistola(penna).ok)) { /* mentre si fa un gesto non si disegna */ }
       else if (penna.premuto && !era && !(bersaglio() && !mano && spara(mirato(O, D)))) {
         if (pann) { if (tasto && !vicino) { vibra(penna, 0.6, 35); tasto.azione(); } }
-        else if (disegna && !inTanica && !versoSe) gomma ? (gesto = []) : iniziaTratto(PL);
+        else if (disegna && !inTanica && !versoSe) gomma ? (gesto = {}) : iniziaTratto(PL);
       } else if (penna.premuto && disegna) { if (attivo) continua(PL, dt); }
       if (gesto && penna.premuto && !versoSe) { if (cancellaVicino(PL, gesto)) vibra(penna, 0.5, 40); }
       if ((!penna.premuto || !disegna || versoSe) && attivo) fineTratto();
-      if (!penna.premuto && gesto) { if (gesto.length) annulli.push({ tipo: "tolti", dati: gesto }); gesto = null; }
+      if (!penna.premuto && gesto) gesto = null;
       const giu = (i) => { const x = !!b[i]?.pressed, y = penna.su[i]; penna.su[i] = x; return x && !y; };
-      if (giu(4) && disegna) { annulla(); vibra(penna); }
       if (giu(5) && disegna) { gomma = !gomma; vibra(penna); }
     }
     else cerchio.visible = secchio.visible = false;
@@ -609,7 +622,7 @@ export async function avvia(app, codice) {
         if (pic.fase === "arriva") { DX.copy(testa).addScaledVector(pic.d, 0.9).y += 0.4; const manca = DX.distanceTo(pic.p); pic.p.addScaledVector(DX.sub(pic.p).normalize(), Math.min(manca, dt * pic.v)); { // vola a zig zag, sempre meno man mano che arriva
             const z = Math.min(1, Math.max(0, (manca - 0.6) / 1.5)) * pic.v; pic.p.x -= pic.d.z * Math.cos(pic.t * 4.2 + pic.o) * z * 0.8 * dt; pic.p.z += pic.d.x * Math.cos(pic.t * 4.2 + pic.o) * z * 0.8 * dt; pic.p.y += Math.sin(pic.t * 5.3 + pic.o * 2) * z * 0.45 * dt; } if (manca < 0.08) { pic.fase = "sale"; pic.t = 0; } }
         else if (pic.fase === "sale") { DX.copy(testa).y += 0.24; pic.p.lerp(DX, 1 - Math.exp(-dt * 5)); if (pic.t > 1) { pic.fase = "posa"; pic.t = 0; } }
-        else if (pic.fase === "posa") { f = 1; g.battito = 0; DX.copy(testa).y += 0.24; pic.p.lerp(DX, 1 - Math.exp(-dt * 16)); if (pic.t > 0.9) { for (const x of stormo) { x.fase = "parte"; x.t = 0; } cacca = { k: 0, t: 0, passate: 0, via: 0, inviato: 1 }; annuncia("Pulisciti: tre passate con la mano!", 3000); suono(160, 60, 0.7, 0.35); } }
+        else if (pic.fase === "posa") { f = 1; g.battito = 0; DX.copy(testa).y += 0.24; pic.p.lerp(DX, 1 - Math.exp(-dt * 16)); if (pic.t > 0.9) { for (const x of stormo) { x.fase = "parte"; x.t = 0; } cacca = { k: 0, t: 0, passate: 0, via: 0, inviato: 1 }; annuncia("Pulisciti: tre passate con la mano!", 3000, ""); suono(160, 60, 0.7, 0.35); } }
         else { f = 2; pic.p.addScaledVector(pic.d, -dt * 1.8).y += dt * 1.1; if (pic.t > 2.5) f = 4; }
         DX.copy(pic.p).sub(DP); if (DX.x * DX.x + DX.z * DX.z > 1e-7 && pic.fase !== "posa") pic.y = Math.atan2(DX.x, DX.z); else if (pic.fase === "posa") pic.y = Math.atan2(pic.d.x, pic.d.z);
         g.position.copy(pic.p); g.rotation.y = pic.y; g.visible = f < 4; if ((pic.inviato += dt) > 0.06 || f === 4) { pic.inviato = 0; filo.invia({ t: "pic", i: pic.i, p: pic.p.toArray().map(tre), y: tre(pic.y), f }); } pic.via = f === 4;
@@ -656,7 +669,7 @@ export async function avvia(app, codice) {
     }
     // la popò: cola, poi svanisce da sola o si pulisce passando la mano davanti agli occhi
     if (cacca && !fermo) {
-      cacca.t += dt; cacca.k = Math.min(1, cacca.t / 1.3); IQ.copy(testaQ).invert();
+      cacca.t += dt; cacca.k = Math.min(1, cacca.t / 1.6); IQ.copy(testaQ).invert();
       for (const m of mani) {
         const q = m.input && (m.input.hand ? punto(m, "middle-finger-phalanx-proximal", DP) : m.raggio.getWorldPosition(DP)); if (!q) { passate.delete(m); continue; }
         q.sub(testa).applyQuaternion(IQ); const davanti = q.z < -0.06 && q.z > -0.5 && Math.abs(q.x) < 0.34 && Math.abs(q.y) < 0.24, p = passate.get(m);
@@ -669,19 +682,19 @@ export async function avvia(app, codice) {
       if ((cacca.inviato += dt) > 0.08 || a <= 0) { cacca.inviato = 0; filo.invia({ t: "cacca", k: a > 0 ? tre(cacca.k) : 0, a: tre(effetti.sporco.a) }); }
       if (a <= 0) { effetti.sporco.k = 0; cacca = null; finitoDispetto("piccione"); }
     }
-    // entrambi i pollici in su = indovinata, in giù = passa: vanno tenuti un secondo
+    // entrambi i pollici in su = indovinata, in giù = passa: vanno tenuti mezzo secondo
     const pp = penna?.input.hand && altra?.input.hand && puoDisegnare() && S.O.pollici && !attivo ? [pollice(penna), pollice(altra)] : [0, 0], v = pp[0] === pp[1] ? pp[0] : 0;
-    if (!v) { verdetto.v = 0; verdetto.t = 0; verdetto.fatto = false; } else { if (v !== verdetto.v) { verdetto.t = 0; verdetto.fatto = false; } verdetto.v = v; verdetto.t += dt; if (verdetto.t > 1 && !verdetto.fatto) { verdetto.fatto = true; filo.invia({ t: "verdetto", ok: v > 0 }); suono(v > 0 ? 500 : 350, v > 0 ? 1000 : 180, 0.3); } }
+    if (!v) { verdetto.v = 0; verdetto.t = 0; verdetto.fatto = false; } else { if (v !== verdetto.v) { verdetto.t = 0; verdetto.fatto = false; } verdetto.v = v; verdetto.t += dt; if (verdetto.t > 0.5 && !verdetto.fatto) { verdetto.fatto = true; filo.invia({ t: "verdetto", ok: v > 0 }); suono(v > 0 ? 500 : 350, v > 0 ? 1000 : 180, 0.3); } }
     // scritte: avviso davanti agli occhi e, dopo il fulmine, la parola sopra il polso
-    const gesto2 = verdetto.v && verdetto.t > 0.15 && !verdetto.fatto, testoA = gesto2 ? (verdetto.v > 0 ? "Indovinata…" : "Passo…") : adesso < avvisoFino && parola ? avvisoT : ""; avviso.mesh.visible = !!testoA;
+    const gesto2 = verdetto.v && verdetto.t > 0.1 && !verdetto.fatto, testoA = gesto2 ? (verdetto.v > 0 ? "Indovinata…" : "Passo…") : adesso < avvisoFino && parola ? avvisoT : ""; avviso.mesh.visible = !!testoA;
     if (testoA) {
       DX.set(0, -0.31, -0.8).applyQuaternion(testaQ).add(testa); if (avviso.nuovo !== testoA) { avviso.nuovo = testoA; if (!avviso.prima) avviso.mesh.position.copy(DX); } avviso.prima = true; avviso.mesh.position.lerp(DX, 1 - Math.exp(-dt * 7)); avviso.mesh.lookAt(testa);
-      const k = gesto2 ? Math.round(Math.min(1, verdetto.t) * 20) / 20 : 0; avviso.disegna(testoA + k, () => { avviso.riquadro(0, 0, 1040, 180, 60, "#ffd23f"); avviso.riquadro(9, 9, 1022, 162, 52, "#3a2d5c"); if (k) avviso.riquadro(9, 9, Math.max(104, 1022 * k), 162, 52, verdetto.v > 0 ? "#1f8f7d" : "#8c2f3c"); avviso.scritta(testoA, 520, 94, 66, "#fff1dc", 600, 960); });
+      const k = gesto2 ? Math.round(Math.min(1, verdetto.t / 0.5) * 20) / 20 : 0; avviso.disegna(testoA + k, () => { avviso.riquadro(0, 0, 1040, 180, 60, "#ffd23f"); avviso.riquadro(9, 9, 1022, 162, 52, "#3a2d5c"); if (k) avviso.riquadro(9, 9, Math.max(104, 1022 * k), 162, 52, verdetto.v > 0 ? "#1f8f7d" : "#8c2f3c"); avviso.scritta(testoA, 520, 94, 66, "#fff1dc", 600, 960); });
     } else { avviso.prima = false; avviso.nuovo = ""; }
     etichetta.mesh.visible = !!altra && !!parola && dopo > 2000;
     if (etichetta.mesh.visible) {
       if (altra.input.hand) DX.copy(orologio.position); else altra.raggio.getWorldPosition(DX); DX.y += 0.23; DX.addScaledVector(DY.copy(DX).sub(testa).setY(0).normalize(), 0.08); etichetta.mesh.position.lerp(DX, etichetta.mesh.position.distanceTo(DX) > 0.4 ? 1 : 1 - Math.exp(-dt * 14)); etichetta.mesh.lookAt(testa);
-      etichetta.disegna([parola.p, tempo(), !colore, bucato].join(), () => { etichetta.riquadro(0, 0, 544, 180, 44, "#3a2d5c"); etichetta.scritta(parola.p, 272, 62, 62, "#fff1dc", 600, 500); etichetta.scritta(bucato ? "Buco! Tappalo" : !colore ? "Intingi l'indice!" : tempo(), 272, 132, 40, !colore || bucato ? "#ffd23f" : "#cfc3ea", 500, 500); });
+      etichetta.disegna([parola.p, tempo(), !colore, bucato, aiuti()].join(), () => { etichetta.riquadro(0, 0, 544, 180, 44, "#3a2d5c"); etichetta.scritta(parola.p, 272, 62, 62, "#fff1dc", 600, 500); etichetta.scritta(bucato && aiuti() ? "Buco! Tappalo" : !colore && aiuti() ? "Intingi l'indice!" : tempo(), 272, 132, 40, aiuti() && (!colore || bucato) ? "#ffd23f" : "#cfc3ea", 500, 500); });
     }
   }
   const tre = (n) => Math.round(n * 1000) / 1000;

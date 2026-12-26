@@ -8,7 +8,7 @@ import { VERSIONE, DISPETTI, ICONE, batticuore, ripulisci } from "./opzioni.js";
 import { Effetti, pew, tuono, thwip, passetti } from "./effetti.js";
 
 const testo = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const TUTTI = 10; // colori della tavolozza; lo 0 è il bianco
+const TUTTI = 12; // colori della tavolozza; lo 0 è il bianco
 const nuova = (v) => { const O = ripulisci(v?.O || leggi("opzioni") || {}); return { fase: "attesa", O, motivo: "",
   squadre: NOMI.map((nome, i) => ({ nome: v?.squadre[i]?.nome || leggi("nomi")?.[i] || nome, punti: 0, monete: O.monete })),
   turno: 0, resta: 0, pausa: false, iniziato: false, punti: null, parole: [], usati: {}, attivi: {}, rubati: [], fulmine: false, trascorso: 0, ultimo: null }; };
@@ -260,7 +260,7 @@ export function avvia(app) {
     const y = vista.base - giroV;
     cam.position.set(centroV.x + Math.sin(y) * Math.cos(altoV) * dist, Math.max(0.1, centroV.y + Math.sin(altoV) * dist), centroV.z + Math.cos(y) * Math.cos(altoV) * dist);
     cam.lookAt(centroV);
-    const d = avatar.dati; testa.visible = penna.visible = !!d && centro.quanti("visore") > 0 && S.fase === "gioco";
+    const d = avatar.dati; penna.visible = !!d && centro.quanti("visore") > 0 && S.fase === "gioco"; testa.visible = penna.visible && !!S.O.figura;
     if (d) {
       const f = 1 - Math.exp(-dt * 14);
       testa.position.lerp(v3.fromArray(d.p), f); testa.quaternion.slerp(quat.fromArray(d.q), f);

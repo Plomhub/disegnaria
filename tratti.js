@@ -12,7 +12,9 @@ const setoloso = (s) => {
     ` + s.fragmentShader.replace("#include <color_fragment>", `float giroS = atan(vColor.y, vColor.x) / 6.2831853 + 0.5, finezza = length(vec2(length(dFdx(vColor.xy)), length(dFdy(vColor.xy)))) / 6.2831853;
       float grosse = setola(giroS, vColor.z * 9.0, 15.0) - 0.5, fini = setola(giroS, vColor.z * 16.0 + 7.0, 37.0) - 0.5;
       float tonoS = 0.95 + 0.62 * grosse * (1.0 - smoothstep(0.25, 0.7, finezza * 15.0)) + 0.5 * fini * (1.0 - smoothstep(0.25, 0.7, finezza * 37.0)); diffuseColor.rgb *= tonoS;`)
-    .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= tonoS;");
+    .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= tonoS;")
+    // solo i colori quasi neri prendono un bordo chiaro, altrimenti sparirebbero sullo sfondo scuro
+    .replace("#include <opaque_fragment>", "float buioS = 1.0 - smoothstep(0.004, 0.03, max(diffuse.r, max(diffuse.g, diffuse.b))); outgoingLight += buioS * vec3(0.50, 0.42, 0.72) * pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.2);\n#include <opaque_fragment>");
 };
 const materiale = (c) => {
   if (!materiali.has(c)) { const m = new THREE.MeshLambertMaterial({ color: c, emissive: new THREE.Color(c).multiplyScalar(0.36), vertexColors: true }); m.onBeforeCompile = setoloso; m.customProgramCacheKey = () => "setole"; materiali.set(c, m); }
@@ -26,10 +28,10 @@ const onda = (n, x) => { const i = Math.floor(x), f = x - i, k = f * f * (3 - 2 
 const dolce = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
 export class Tratto {
-  constructor({ id, g, c, w }) {
+  constructor({ id, g, c, w, k = 0, v = 0, o = 0 }) {
     Object.assign(this, { id, g, c, w, punti: [], sporco: false, lati: w > 0.012 ? 18 : w > 0.006 ? 14 : 8, posti: 0 });
-    this.morbidi = []; this.arco = [0]; this.ritmo = [0]; // punti ammorbiditi, distanza dall'inizio, velocità della mano
-    this.segue = this.prosegue = false; // continua un tratto precedente, è continuato da uno successivo: lì niente punta
+    this.morbidi = []; this.arco = [0]; this.ritmo = [v]; this.inizio = o; // punti ammorbiditi, distanza dall'inizio, velocità della mano
+    this.segue = !!(k & 1); this.prosegue = !!(k & 2); // continua un tratto precedente, è continuato da uno successivo: lì niente punta
     // i pezzi di curva già definitivi non vengono più ricalcolati
     this.fermo = { i: 0, k: 0, n: new THREE.Vector3() }; this.rilievo = new Float32Array(this.lati);
     this.geo = new THREE.BufferGeometry(); this.allarga(160);
@@ -55,7 +57,7 @@ export class Tratto {
     // spinta: quanto la normale guarda lungo il tratto (serve per le punte tonde)
     const L = this.lati, R = this.rilievo, largo = Math.sqrt(Math.max(0, 1 - spinta * spinta)); P.copy(centro).addScaledVector(T, avanti);
     const fine = this.prosegue ? 0 : dolce(1 - (this.lungo - s) / this.coda) * Math.min(1, this.lungo / (this.w * 8)), forza = L < 10 ? 0.12 : 0.2;
-    for (let l = 0; l < L; l++) R[l] = 1 - forza * (0.65 * caso(l + 3) + 0.35 * onda(l, s * 14)) - fine * 0.22 * caso(l + 40);
+    for (let l = 0; l < L; l++) R[l] = 1 - forza * (0.65 * caso(l + 3) + 0.35 * onda(l, (s + this.inizio) * 14)) - fine * 0.22 * caso(l + 40);
     for (let l = 0; l < L; l++) {
       const a = l / L * Math.PI * 2, i = (k * L + l) * 3, ca = Math.cos(a), sa = Math.sin(a), r = raggio * R[l], piega = -(R[(l + 1) % L] - R[(l + L - 1) % L]) * L / (4 * Math.PI) * 0.8;
       const sfrangia = fine * this.w * 1.6 * (caso(l + 80) - 0.35); // in fondo le setole non finiscono tutte insieme
@@ -63,7 +65,7 @@ export class Tratto {
       this.pos[i] = P.x + D.x * r + T.x * sfrangia; this.pos[i + 1] = P.y + D.y * r + T.y * sfrangia; this.pos[i + 2] = P.z + D.z * r + T.z * sfrangia;
       D.addScaledVector(N, -sa * piega).addScaledVector(B, ca * piega).normalize();
       this.nor[i] = D.x * largo + T.x * spinta; this.nor[i + 1] = D.y * largo + T.y * spinta; this.nor[i + 2] = D.z * largo + T.z * spinta;
-      this.col[i] = ca; this.col[i + 1] = sa; this.col[i + 2] = s;
+      this.col[i] = ca; this.col[i + 1] = sa; this.col[i + 2] = s + this.inizio;
     }
   }
   // gira la sezione del tubo quel tanto che basta per seguire la direzione T
@@ -119,7 +121,7 @@ export class Tratto {
   // t prosegue questo tratto (cambio di colore o tratto molto lungo): nel punto di unione niente punte sottili
   unisci(t) { if (!this.punti.length || !t.punti.length || this.punti.at(-1).distanceToSquared(t.punti[0]) > 1e-7) return; this.aggiorna(); this.prosegue = t.segue = true; t.ritmo[0] = this.ritmo[this.punti.length - 1]; this.sporco = t.sporco = true; }
   vicino(v, dist) { const d = (dist + this.w) ** 2; return this.punti.some((p) => p.distanceToSquared(v) < d); }
-  dati() { return { t: "s", id: this.id, g: this.g, c: this.c, w: this.w, p: this.punti.flatMap((p) => mm(p)) }; }
+  dati() { return { t: "s", id: this.id, g: this.g, c: this.c, w: this.w, k: (this.segue ? 1 : 0) | (this.prosegue ? 2 : 0), v: Math.round(this.ritmo[0] * 1e4) / 1e4, o: Math.round(this.inizio * 1e3) / 1e3, p: this.punti.flatMap((p) => mm(p)) }; }
 }
 // coordinate in decimi di millimetro, per spedirle leggere
 export const mm = (p) => [Math.round(p.x * 1e4), Math.round(p.y * 1e4), Math.round(p.z * 1e4)];
