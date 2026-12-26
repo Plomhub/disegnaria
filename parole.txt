@@ -75,6 +75,7 @@ bandiera
 pupazzo di neve
 
 [MEDIE]
+Uccia
 polpo
 granchio
 squalo
@@ -147,6 +148,8 @@ doccia
 lampadario
 
 [DIFFICILI]
+Bergamo
+Maider
 eclissi
 gravità
 terremoto
