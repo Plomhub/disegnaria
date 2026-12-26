@@ -5,7 +5,7 @@ import { Centro, leggi, salva } from "./rete.js";
 import { Disegno, stanza } from "./tratti.js";
 import { COLORI, NOMI } from "./squadre.js";
 import { DISPETTI, ICONE, batticuore, ripulisci } from "./opzioni.js";
-import { Effetti } from "./effetti.js";
+import { Effetti, pew, tuono, thwip, passetti } from "./effetti.js";
 
 const testo = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const TUTTI = 10; // colori della tavolozza; lo 0 è il bianco
@@ -51,7 +51,7 @@ export function avvia(app) {
   };
   const colpi = { colore: () => [500, 760, 420, 900, 610].forEach((f, i) => nota(f, i * 0.07, 0.1)), buco: () => [600, 480, 380, 300].forEach((f, i) => nota(f, i * 0.12, 0.12, 0.16, "sine")), furto: () => [300, 340, 300, 250].forEach((f, i) => nota(f, i * 0.14, 0.12, 0.16, "square")),
     furtotutto: () => [300, 340, 300, 250, 180].forEach((f, i) => nota(f, i * 0.14, 0.16, 0.16, "square")), piccione: () => [0, 0.42, 0.84].forEach((q) => { nota(330, q, 0.16, 0.2, "sine"); nota(290, q + 0.16, 0.2, 0.2, "sine"); }),
-    incendio: () => { rumore(1.2, 0.35, 500, 1600); for (let i = 0; i < 9; i++) rumore(0.05, 0.3, 2500, 1500, 0.2 + Math.random() * 1.2); }, fulmine: () => { rumore(0.12, 0.6, 3500, 2000); rumore(1.8, 0.7, 260, 50, 0.08, "lowpass"); }, sparo: () => { rumore(0.18, 0.6, 1800, 300); [900, 1200, 1500].forEach((f, i) => nota(f, 0.12 + i * 0.05, 0.07, 0.08)); }, plop: () => pernacchia() };
+    incendio: () => { rumore(1.2, 0.35, 500, 1600); for (let i = 0; i < 9; i++) rumore(0.05, 0.3, 2500, 1500, 0.2 + Math.random() * 1.2); }, fulmine: () => tuono(audio, uscita), fuga: () => { [500, 700, 950].forEach((f, i) => nota(f, i * 0.07, 0.08)); passetti(audio, uscita, 0.6); }, sparo: () => [900, 1200, 1500].forEach((f, i) => nota(f, 0.12 + i * 0.05, 0.07, 0.08)), plop: () => pernacchia() };
   const suoni = { ok: () => [523, 659, 784, 1047].forEach((f, i) => nota(f, i * 0.09, 0.3)), passa: () => [330, 262].forEach((f, i) => nota(f, i * 0.13, 0.25)),
     tic: () => nota(880, 0, 0.07, 0.1), fine: () => [392, 330, 262, 196].forEach((f, i) => nota(f, i * 0.16, 0.45)), via: () => [440, 660].forEach((f, i) => nota(f, i * 0.12, 0.2)) };
 
@@ -77,7 +77,7 @@ export function avvia(app) {
     const manca = Math.ceil(S.O.attesa - S.trascorso / 1000); if (manca > 0 && !prova) return `Tra ${manca} second${manca === 1 ? "o" : "i"}`;
     if (S.attivi[id]) return "È già in corso"; if (id === "fulmine" && S.fulmine) return "Ha già colpito";
     if (["furto", "furtotutto", "colore"].includes(id) && TUTTI - S.rubati.length <= 1) return "È rimasto un solo colore";
-    if (id === "incendio" && !disegno.tratti.size) return "Non c'è ancora niente da bruciare"; return "";
+    if ((id === "incendio" || id === "fuga") && !disegno.tratti.size) return "Il disegno non è ancora iniziato"; if ((id === "incendio" && S.attivi.fuga) || (id === "fuga" && S.attivi.incendio)) return "Uno alla volta: aspettate"; return "";
   }
   function stato() {
     if (uscita) uscita.gain.value = S.O.volume / 5; S.no = Object.fromEntries(DISPETTI.map((d) => [d.id, impedimento(d.id)])); S.noProva = Object.fromEntries(DISPETTI.map((d) => [d.id, impedimento(d.id, true)]));
@@ -102,7 +102,7 @@ export function avvia(app) {
     if (S.punti == null) return;
     const n = S.parole.length, s = S.squadre[sq()], O = S.O; S.parole.push({ punti: S.punti, ok, parola: null });
     if (ok) { s.punti += S.punti; s.monete += O.guadagno; }
-    Object.assign(S, { punti: null, attivi: {}, rubati: [], fulmine: false, usati: {}, trascorso: 0, ultimo: null, motivo }); effetti.pulisci(); centro.invia({ t: "chiusa", n }, "visore");
+    Object.assign(S, { punti: null, attivi: {}, rubati: [], fulmine: false, usati: {}, trascorso: 0, ultimo: null, motivo }); effetti.pulisci(); fermaCam = false; centro.invia({ t: "chiusa", n }, "visore");
     if (O.parole) { S.iniziato = false; S.resta = O.durata * 1000; }
     if (O.parole ? S.parole.length >= O.parole : motivo === "tempo") { S.fase = "esito"; S.iniziato = false; }
   }
@@ -130,8 +130,11 @@ export function avvia(app) {
   function daVisore(m) {
     if (m.t === "h") { avatar.dati = m; return; }
     if (m.t === "pic") { // il piccione lo muove il visore
-      effetti.piccione.position.fromArray(m.p); effetti.piccione.rotation.y = m.y; effetti.battito = m.f === 1 ? 0 : 1;
-      if (m.f === 3) { effetti.scoppia(v3.fromArray(m.p).clone()); colpi.sparo(); } else effetti.piccione.visible = m.f < 3; return;
+      const p = effetti.piccioni[m.i | 0]; p.position.fromArray(m.p); p.rotation.y = m.y; p.battito = m.f === 1 ? 0 : 1; if (m.f === 3) { effetti.scoppia(v3.fromArray(m.p)); colpi.sparo(); } p.visible = m.f < 3; return;
+    }
+    if (m.t === "pew") return pew(audio, uscita, 0.5);
+    if (m.t === "gambe") { effetti.corri(m.d); if (!m.d) fermaCam = false; else fermaCam = true; return; }
+    if (m.t === "tela") { if (m.da) { if (!effetti.filo.visible) thwip(audio, uscita); effetti.tessi(v3.fromArray(m.da).clone(), new THREE.Vector3().fromArray(m.a), m.k, m.r); } else effetti.tessi(null); return;
     }
     if (m.t === "cacca") { if (!effetti.sporco.k && m.k) colpi.plop(); effetti.sporco.k = m.k; effetti.sporco.a = m.a; return; }
     if (m.t === "fuoco") { const p = []; for (let i = 0; i < m.p.length; i += 3) p.push(new THREE.Vector3(m.p[i] / 1e4, m.p[i + 1] / 1e4, m.p[i + 2] / 1e4)); effetti.accendi(p); return; }
@@ -229,7 +232,7 @@ export function avvia(app) {
   const avatar = { dati: null }, rotazione = new THREE.Vector4();
 
   const vista = { base: 0, giro: 0, alto: 0.16, manuale: false }, centroV = new THREE.Vector3(0, 1.3, -0.6), meta = new THREE.Vector3(), box = new THREE.Box3(), v3 = new THREE.Vector3(), quat = new THREE.Quaternion();
-  let dist = 2.2, giroV = 0, altoV = 0.16;
+  let fermaCam = false, dist = 2.2, giroV = 0, altoV = 0.16;
   // la telecamera parte dal lato di chi disegna, così le scritte non sono al contrario
   function inquadra() {
     if (avatar.dati) { v3.set(0, 0, -1).applyQuaternion(quat.fromArray(avatar.dati.q)); vista.base = Math.atan2(-v3.x, -v3.z); }
@@ -245,11 +248,11 @@ export function avvia(app) {
     if (!box.isEmpty()) { disegno.gruppo.localToWorld(box.getCenter(meta)); raggio = Math.max(0.3, box.getSize(v3).length() / 2); }
     else if (avatar.dati) { v3.set(0, 0, -1).applyQuaternion(quat.fromArray(avatar.dati.q)).setY(0).normalize(); meta.fromArray(avatar.dati.p).addScaledVector(v3, 0.6); meta.y -= 0.15; }
     else meta.set(0, 1.3, -0.6);
-    const vola = effetti.piccione.visible && avatar.dati; // col piccione l'inquadratura si allarga fino alla testa di chi disegna
-    if (vola) { v3.fromArray(avatar.dati.p); raggio = Math.max(raggio, meta.distanceTo(v3) / 2 + 0.55); meta.lerp(v3, 0.5); }
-    centroV.lerp(meta, k);
+    const vola = effetti.piccioni.some((p) => p.visible) && avatar.dati; // col piccione l'inquadratura si allarga fino alla testa di chi disegna
+    if (vola) { v3.fromArray(avatar.dati.p); raggio = Math.max(raggio, meta.distanceTo(v3) / 2 + 0.55, 1.2); meta.lerp(v3, 0.5); }
+    if (!disegno.tratti.size) fermaCam = false; if (!fermaCam) centroV.lerp(meta, k); // durante la fuga la telecamera resta ferma e il disegno si allontana davvero
     const semi = Math.min(cam.fov * Math.PI / 360, Math.atan(Math.tan(cam.fov * Math.PI / 360) * cam.aspect));
-    dist += (raggio / Math.sin(semi) * 1.3 - dist) * k;
+    if (!fermaCam) dist += (raggio / Math.sin(semi) * 1.3 - dist) * k;
     const oscilla = vista.manuale || !S.O.oscilla ? 0 : Math.sin(ora / 1000 * Math.PI * 2 / 14) * 0.6;
     giroV += (vista.giro + oscilla - giroV) * (1 - Math.exp(-dt * 6)); altoV += (vista.alto - altoV) * (1 - Math.exp(-dt * 6));
     const y = vista.base - giroV;

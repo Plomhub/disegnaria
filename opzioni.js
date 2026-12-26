@@ -3,8 +3,9 @@ export const DISPETTI = [
   { id: "colore", nome: "Colore impazzito", cosa: "Il colore cambia da solo", costo: 1, durata: 10 },
   { id: "buco", nome: "Buco nel barattolo", cosa: "Il colore cola via finché non lo tappa", costo: 1 },
   { id: "furto", nome: "Furto di colori", cosa: "Spariscono 3 colori", costo: 1 },
-  { id: "piccione", nome: "Piccione", cosa: "Si posa in testa e… sgancia", costo: 2, durata: 8 },
+  { id: "piccione", nome: "Piccioni", cosa: "Ne arrivano tre: uno sgancia", costo: 2, durata: 8 },
   { id: "incendio", nome: "Incendio", cosa: "Il disegno prende fuoco", costo: 3, durata: 10 },
+  { id: "fuga", nome: "Fuga del disegno", cosa: "Gli spuntano le gambe e scappa", costo: 3, durata: 10 },
   { id: "furtotutto", nome: "Furto totale", cosa: "Resta un solo colore", costo: 3 },
   { id: "fulmine", nome: "Fulmine", cosa: "Addio tavolozza, resta il bianco", costo: 4 }
 ];
@@ -57,6 +58,7 @@ export const ICONE = {
   furto: svg('<circle cx="16" cy="13" r="10" fill="#f3cfa6"/><path d="M5 11h22v6q-5 2-8-1h-6q-3 3-8 1z" fill="#1f1733"/><circle cx="11" cy="14" r="1.800" fill="#fff"/><circle cx="21" cy="14" r="1.800" fill="#fff"/><path d="M6 9q10-10 20 0z" fill="#54447f"/><path d="M12 20q4 3 8 0" fill="none" stroke="#1f1733" stroke-width="2" stroke-linecap="round"/><path d="M4 31q12-9 24 0z" fill="#fff1dc"/>'),
   furtotutto: svg('<path d="M10 8h12l-2 4q9 6 7 14-1 4-11 4T5 26q-2-8 7-14z" fill="#c8935a"/><path d="M11 11h10" stroke="#7a5228" stroke-width="3" stroke-linecap="round"/><circle cx="11" cy="21" r="2.300" fill="#f0413e"/><circle cx="16" cy="24" r="2.300" fill="#4fd8ff"/><circle cx="21" cy="21" r="2.300" fill="#ffd23f"/><circle cx="16" cy="18" r="2.300" fill="#3fce6a"/>'),
   piccione: svg('<path d="M4 22q-3 1-3 4 6 1 10-2 9 3 13-5 2-4 1-8l5-2-5-2q-2-4-6-3-4 1-4 6-1 5-11 12z" fill="#93a0bd"/><path d="M7 21q7-8 13-5-2 7-13 5z" fill="#66718f"/><path d="M16 9q4 3 9 2l-1 4q-5 1-8-2z" fill="#35d0ba"/><circle cx="21.500" cy="7.500" r="1.300" fill="#1f1733"/><path d="M14 24v5M18 23v5" stroke="#ff8c42" stroke-width="2" stroke-linecap="round"/>'),
+  fuga: svg('<path d="M7 11q2-8 9-7t9 6-3 8-9 1-6-8z" fill="none" stroke="#ff7ec8" stroke-width="3.200" stroke-linecap="round"/><path d="M13 18l-4 5 3 5H8M18 18l5 3-2 6 4 1" fill="none" stroke="#fff1dc" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 13h3M0 18h4M1 23h3" stroke="#cfc3ea" stroke-width="2" stroke-linecap="round"/>'),
   incendio: svg('<path d="M17 2q1 6 6 10 5 5 3 11-2 7-10 7T6 23q-1-6 4-10 1 4 3 4 3-7 4-15z" fill="#ff6a1f"/><path d="M16 15q1 4 4 6 2 3 0 6-1 2-4 2t-5-3q-1-3 2-5 2-2 3-6z" fill="#ffd23f"/>'),
   fulmine: svg('<path d="M19 1L6 18h8l-3 13 15-19h-9z" fill="#ffd23f" stroke="#e2a400" stroke-width="1.200" stroke-linejoin="round"/>')
 };
