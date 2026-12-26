@@ -4,10 +4,11 @@ import { Filo, leggi, salva } from "./rete.js";
 import { Disegno, Tratto, MAX_PUNTI, mm, stanza } from "./tratti.js";
 import { COLORI } from "./squadre.js";
 import { chiediCodice } from "./gioco.js";
+import { DISPETTI } from "./opzioni.js";
+import { Effetti } from "./effetti.js";
 
 const TINTE = ["#ffffff", "#ffd23f", "#ff8c42", "#f0413e", "#ff7ec8", "#a66bff", "#3f7cff", "#4fd8ff", "#3fce6a", "#9a6238"];
 const SPESSORI = [0.004, 0.009, 0.02];
-const PIENO = 5, SORSO = 0.25; // metri di tratto con il pieno; quanto ricarica ogni immersione
 const LIVELLI = ["facili", "medie", "difficili"];
 
 // le parole stanno in parole.txt: una per riga, sotto [FACILI], [MEDIE], [DIFFICILI]
@@ -72,29 +73,34 @@ export async function avvia(app, codice) {
   const scena = new THREE.Scene(), cam = new THREE.PerspectiveCamera(70, 1, 0.02, 40), tingi = stanza(scena);
   const disegno = new Disegno(scena);
 
+  const testa = new THREE.Vector3(), testaQ = new THREE.Quaternion();
+
   // --- partita ---
   let S = null, parola = null, offerta = null, chiuse = [], annulli = [], posa = true;
   const filo = new Filo(codice, "visore", {
     stato: (s) => { rete = s; pagina(); if (s === "collegato") { filo.invia({ t: "clr" }); for (const t of disegno.tratti.values()) filo.invia(t.dati()); inviaRotazione(); } },
     messaggio: (m) => {
       if (m.t === "ricentra") posa = true;
+      else if (m.t === "dispetto") subisci(m);
       else if (m.t === "chiusa") {
         filo.invia({ t: "rivela", n: m.n, parola: parola?.p ?? "?" }); parola = null; offerta = null; pulisci();
       } else if (m.t === "stato") {
-        const prima = S; S = m.S; tingi(["pronto", "gioco", "esito"].includes(S.fase) ? COLORI[S.turno % S.n] : null);
+        const prima = S; S = m.S; tingi(["pronto", "gioco", "esito"].includes(S.fase) ? COLORI[S.turno % S.O.n] : null);
         if (S.fase !== "gioco") { offerta = null; if (S.fase !== "esito") parola = null; fineTratto(); if (S.fase === "pronto" || S.fase === "attesa") if (disegno.tratti.size) pulisci(); }
         else if (S.punti != null && !parola) filo.invia({ t: "persa" });
         else if (S.punti == null && !parola && !offerta) offerta = pesca();
         else if (S.punti == null && parola && prima?.punti != null) { parola = null; offerta = pesca(); }
         if (prima?.fase !== S.fase || (prima?.punti == null) !== (S.punti == null)) posa = true;
+        if (S.fulmine && !fulmine) { fulmine = performance.now(); gomma = false; spessore = 1; } else if (!S.fulmine) fulmine = 0;
+        if (!libero(tinta)) cambiaTinta(TINTE.findIndex((_, i) => libero(i)));
         if (S.fase === "gioco" && Math.ceil(S.resta / 1000) === 10 && S.iniziato) mani.forEach((x) => vibra(x, 0.8, 200));
       }
     }
   });
   function scegli(i) {
-    if (!offerta || S?.punti != null || !filo.aperto) return; parola = { p: offerta[i], punti: i + 1 }; offerta = null; posa = true; colore = 1;
+    if (!offerta || S?.punti != null || !filo.aperto) return; parola = { p: offerta[i], punti: S.O["p" + i] }; offerta = null; posa = true; colore = 1;
     salva("usate", [...new Set([...(leggi("usate") || []), parola.p])]);
-    filo.invia({ t: "scelta", punti: i + 1 });
+    filo.invia({ t: "scelta", i });
   }
 
   // --- strumenti ---
@@ -113,17 +119,63 @@ export async function avvia(app, codice) {
     const corsa = liscia.distanceTo(p) / Math.max(dt, 0.001); liscia.lerp(p, 1 - Math.exp(-dt * Math.min(45, 14 + corsa * 40))); const u = attivo.punti.at(-1);
     if (liscia.distanceTo(u) < 0.005) return;
     if (attivo.punti.length >= MAX_PUNTI) { const g = attivo.g; spedisci(); attivo = nuovoTratto(g); attivo.aggiungi(u.x, u.y, u.z); filo.invia(attivo.dati()); }
-    colore = Math.max(0, colore - liscia.distanceTo(u) / PIENO);
+    colore = Math.max(0, colore - liscia.distanceTo(u) / (S?.O.pieno || 6.7));
     attivo.aggiungi(liscia.x, liscia.y, liscia.z); coda.push(...mm(liscia)); if (!colore) { fineTratto(); finito(); }
   }
   function spedisci() { if (attivo && coda.length) filo.invia({ t: "p", id: attivo.id, p: coda }); coda = []; }
   function fineTratto() { spedisci(); attivo = null; }
   function togli(t) { disegno.togli(t.id); filo.invia({ t: "u", id: t.id }); }
   const inviaRotazione = () => { const g = disegno.gruppo; filo.invia({ t: "rot", p: g.position.toArray().map((n) => Math.round(n * 1e4) / 1e4), a: Math.round(g.rotation.y * 1e4) / 1e4 }); };
-  function pulisci() { fineTratto(); disegno.vuota(); annulli = []; filo.invia({ t: "clr" }); }
+  function cambiaTinta(i) { // anche a metà di un tratto: si continua con il colore nuovo
+    if (i < 0 || i === tinta) return; tinta = i;
+    if (attivo) { const u = attivo.punti.at(-1), g = attivo.g; spedisci(); attivo = nuovoTratto(g); attivo.aggiungi(u.x, u.y, u.z); filo.invia(attivo.dati()); }
+  }
+  // --- dispetti ---
+  const effetti = new Effetti(scena, disegno.gruppo), libero = (i) => !(S?.rubati || []).includes(i), finitoDispetto = (id) => filo.invia({ t: "finito", id });
+  let fulmine = 0, bucato = false, fuochi = null, grazia = 0, pic = null, cacca = null, tremito = 0, colpoPistola = { max: 0, pronto: false, mira: 0 }, avvisoT = "", avvisoFino = 0;
+  const annuncia = (t, ms = 3500) => { avvisoT = t; avvisoFino = performance.now() + ms; };
+  function azzeraDispetti() { bucato = false; fuochi = pic = cacca = null; grazia = 0; effetti.pulisci(); }
+  function subisci({ id }) {
+    if (!parola) return finitoDispetto(id);
+    if (id === "buco") { bucato = true; annuncia("Buco nel barattolo! Tappalo con l'indice"); suono(600, 250, 0.4); }
+    if (id === "colore") { annuncia("Colore impazzito!"); suono(400, 900, 0.3); }
+    if (id === "furto" || id === "furtotutto") { annuncia(id === "furto" ? "Ti hanno rubato 3 colori!" : "Ti hanno rubato i colori!"); suono(350, 200, 0.4); }
+    if (id === "fulmine") { annuncia("Fulmine! Addio tavolozza"); effetti.colpisci(orologio.visible ? orologio.position.clone() : testa.clone().add(new THREE.Vector3(0, -0.4, -0.3))); suono(180, 40, 0.9, 0.5); }
+    if (id === "incendio") accendi();
+    if (id === "piccione") {
+      const d = new THREE.Vector3(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.35));
+      pic = { fase: "arriva", t: 0, d, p: testa.clone().addScaledVector(d, 7).setY(testa.y + 1.3), y: 0, inviato: 0 }; effetti.piccione.visible = true; annuncia("Piccione in arrivo! Sparagli con la mano a pistola", 5000); suono(330, 280, 0.35, 0.3);
+    }
+  }
+  function accendi() { // due o tre focolai, il più possibile lontani tra loro
+    const punti = [...disegno.tratti.values()].flatMap((t) => t.punti); if (!punti.length) return finitoDispetto("incendio");
+    const c = [punti[Math.floor(Math.random() * punti.length)].clone()]; while (c.length < 3) { let m = null, dm = 0.12; for (const p of punti) { const d = Math.min(...c.map((x) => x.distanceTo(p))); if (d > dm) { dm = d; m = p; } } if (!m) break; c.push(m.clone()); }
+    fuochi = { c, t: 0, inviato: 0 }; effetti.accendi(c); filo.invia({ t: "fuoco", p: c.flatMap(mm) }); annuncia("Al fuoco! Getta l'acqua", 4500); fruscio(0.8, 0.3);
+  }
+  function brucia() { // le parti vicine ai focolai spariscono; "Annulla" non le riporta
+    fineTratto(); const R = 0.095, c = fuochi.c; fuochi = null; effetti.spegni(); filo.invia({ t: "spegni" });
+    for (const t of [...disegno.tratti.values()]) {
+      const vivi = t.punti.map((p) => !c.some((x) => x.distanceTo(p) < R + t.w)); if (vivi.every(Boolean)) continue; togli(t); let pezzo = [];
+      const chiudi = () => { if (pezzo.length > 1) { const n = new Tratto({ id: seme + ++conta, g: t.g, c: t.c, w: t.w }); pezzo.forEach((p) => n.aggiungi(p.x, p.y, p.z)); disegno.metti(n); filo.invia(n.dati()); } pezzo = []; };
+      t.punti.forEach((p, i) => { if (vivi[i]) pezzo.push(p); else chiudi(); }); chiudi();
+    }
+    finitoDispetto("incendio"); suono(200, 60, 0.6, 0.3);
+  }
+  function pulisci() { azzeraDispetti(); fineTratto(); disegno.vuota(); annulli = []; filo.invia({ t: "clr" }); }
   function cancellaTutto() { fineTratto(); const v = [...disegno.tratti.values()]; if (!v.length) return; v.forEach(togli); annulli.push({ tipo: "tolti", dati: v.map((t) => t.dati()) }); }
   function scatto() { // il dito medio: il disegno esplode, "Annulla" lo riporta
     fineTratto(); annulli.push({ tipo: "tolti", dati: [...disegno.tratti.values()].map((t) => t.dati()) }); disegno.esplodi(); filo.invia({ t: "boom" }); suono(300, 45, 0.6, 0.3);
+  }
+  function getta(da) { // l'acqua scioglie il disegno; "Annulla" lo riporta. Se c'è un incendio, invece, lo spegne e basta
+    if (fuochi || performance.now() < grazia) {
+      if (fuochi) { finitoDispetto("incendio"); annuncia("Incendio spento!", 2000); } fuochi = null; grazia = performance.now() + 2000; effetti.spegni(); disegno.spruzza(da.clone()); filo.invia({ t: "spegni", da: da.toArray().map((n) => Math.round(n * 1000) / 1000) }); fruscio(0.9, 0.35); return;
+    }
+    fineTratto(); annulli.push({ tipo: "tolti", dati: [...disegno.tratti.values()].map((t) => t.dati()) }); disegno.sciogli(da.clone()); filo.invia({ t: "acqua", da: da.toArray().map((n) => Math.round(n * 1000) / 1000) }); fruscio(0.9, 0.35);
+  }
+  function fruscio(dura, vol) { // rumore d'acqua
+    if (audio?.state !== "running") return; const t = audio.currentTime, b = audio.createBuffer(1, Math.ceil(audio.sampleRate * dura), audio.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const n = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain(); n.buffer = b; f.type = "bandpass"; f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(1800, t + dura * 0.3); f.frequency.exponentialRampToValueAtTime(400, t + dura);
+    g.gain.setValueAtTime(0.01, t); g.gain.exponentialRampToValueAtTime(vol, t + dura * 0.25); g.gain.exponentialRampToValueAtTime(0.001, t + dura); n.connect(f).connect(g).connect(audio.destination); n.start(t);
   }
   function annulla() {
     fineTratto(); const a = annulli.pop(); if (!a) return;
@@ -170,7 +222,6 @@ export async function avvia(app, codice) {
     } catch (e) { console.warn("Sagoma della mano non caricata", e); }
   }
 
-  const testa = new THREE.Vector3();
 
   // --- controller ---
   const mani = [0, 1].map((i) => {
@@ -194,15 +245,42 @@ export async function avvia(app, codice) {
     const p = ["phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"].map((o, i) => punto(m, `${dito}-finger-${o}`, VD[i])); if (p.some((x) => !x)) return null;
     return p[0].distanceTo(p[3]) / (p[0].distanceTo(p[1]) + p[1].distanceTo(p[2]) + p[2].distanceTo(p[3]) + 1e-6);
   }
+  // orientamento della mano: A dal mignolo all'indice, F dal polso alle nocche, W dove guarda il palmo, C centro della presa
+  const TV0 = new THREE.Vector3(), TV1 = new THREE.Vector3();
+  function telaio(m) {
+    const t = m.telaio ??= { A: new THREE.Vector3(), F: new THREE.Vector3(), W: new THREE.Vector3(), C: new THREE.Vector3(), ok: false, palmo: 0, dita: 0 };
+    const i = punto(m, "index-finger-phalanx-proximal", t.A), g = punto(m, "pinky-finger-phalanx-proximal", TV0), c = punto(m, "middle-finger-phalanx-proximal", t.C), w = punto(m, "wrist", TV1); t.ok = !!(i && g && c && w); if (!t.ok) return t;
+    t.F.copy(c).sub(w); t.A.sub(g).normalize(); t.F.addScaledVector(t.A, -t.F.dot(t.A)).normalize(); t.W.crossVectors(t.F, t.A).multiplyScalar(m.lato === "left" ? 1 : -1); t.C.addScaledVector(t.W, 0.03).addScaledVector(t.F, -0.004);
+    TV0.copy(testa).sub(t.C).setY(0).normalize(); t.palmo = t.W.dot(TV0); t.dita = t.F.dot(TV0); // 1 = rivolto verso chi gioca
+    return t;
+  }
+
   // gesti della mano che disegna. Se il gesto è già in corso le soglie sono più larghe, così non sfarfalla
   const GA = new THREE.Vector3(), GF = new THREE.Vector3(), GW = new THREE.Vector3();
+  // +1 pollice in su, -1 in giù, con le altre dita chiuse
+  function pollice(m) {
+    if (["index", "middle", "ring", "pinky"].some((d) => { const x = dritto(m, d); return x == null || x > 0.8; })) return 0;
+    const t = punto(m, "thumb-tip", VD[0]), b = punto(m, "thumb-metacarpal", VD[1]), k = punto(m, "index-finger-phalanx-proximal", VD[2]); if (!t || !b || !k || t.distanceTo(k) < 0.045) return 0;
+    const y = t.sub(b).normalize().y; return y > 0.72 ? 1 : y < -0.72 ? -1 : 0;
+  }
+  // mano a pistola: direzione dell'indice e altezza del pollice
+  const PG = { ok: false, da: new THREE.Vector3(), dir: new THREE.Vector3(), pollice: 0 };
+  function pistola(m) {
+    const i = dritto(m, "index"), a = ["middle", "ring", "pinky"].filter((d) => (dritto(m, d) ?? 1) < 0.86).length; PG.ok = false; if (i == null || i < 0.84 || a < 2) return PG;
+    const k = punto(m, "index-finger-phalanx-proximal", VD[0]), p = punto(m, "index-finger-tip", VD[1]), t = punto(m, "thumb-tip", VD[2]); if (!k || !p || !t) return PG;
+    PG.ok = true; PG.da.copy(p); PG.dir.copy(p).sub(k).normalize(); PG.pollice = t.distanceTo(k); return PG;
+  }
   function gestoMano(m, ora) {
-    const [i, me, an, mi] = ["index", "middle", "ring", "pinky"].map((d) => dritto(m, d)); if ([i, me, an, mi].includes(null) || m.stretta < 0.045) return null;
+    const [i, me, an, mi] = ["index", "middle", "ring", "pinky"].map((d) => dritto(m, d)); if ([i, me, an, mi].includes(null)) return null; const T = m.telaio;
     const si = (x, g) => x > (ora === g ? 0.82 : 0.92), no = (x, g) => x < (ora === g ? 0.86 : 0.76);
+    // come se reggesse un barattolo, con il palmo verso di sé
+    if (T.palmo > (ora === "pompa" ? 0.25 : 0.5) && m.stretta > (ora === "pompa" ? 0.012 : 0.022) && [i, me, an, mi].every((x) => x < (ora === "pompa" ? 0.97 : 0.9))) return "pompa";
+    if (m.stretta < 0.045) return null;
     if (si(me, "medio") && no(i, "medio") && no(an, "medio") && no(mi, "medio")) return "medio";
     if (si(i, "gira") && [me, an, mi].filter((x) => no(x, "gira")).length >= (ora === "gira" ? 2 : 3)) {
       const t = punto(m, "thumb-tip", VD[0]), k = punto(m, "index-finger-phalanx-proximal", VD[1]), p = punto(m, "index-finger-tip", VD[2]); if (!t || !k || !p) return null;
-      if (ora === "gira" || t.distanceTo(k) > 0.06 || p.sub(k).normalize().y > 0.6) return "gira"; // a pistola, oppure solo l'indice alzato
+      const su = p.sub(k).normalize().y > 0.6; if (bersaglio()) return su && t.distanceTo(k) < 0.065 ? "gira" : null; // col piccione in volo la pistola serve a sparare
+      if (ora === "gira" || t.distanceTo(k) > 0.06 || su) return "gira"; // a pistola, oppure solo l'indice alzato
     }
     if ([i, me, an, mi].every((x) => si(x, "spingi"))) { // mano aperta con il palmo in avanti
       const a = punto(m, "index-finger-phalanx-proximal", GA), b = punto(m, "pinky-finger-phalanx-proximal", GW), c = punto(m, "middle-finger-phalanx-proximal", GF), w = punto(m, "wrist", VD[0]); if (!a || !b || !c || !w) return null;
@@ -211,6 +289,7 @@ export async function avvia(app, codice) {
     }
     return null;
   }
+  const bersaglio = () => pic && ["arriva", "sale", "posa"].includes(pic.fase);
   // Quando una mano copre l'altra il visore sbaglia a stimare le dita (di solito le vede aperte).
   // Finché le mani sono vicine, la mano che regge la tanica conserva l'ultima forma vista bene e segue solo il polso.
   const inverso = new THREE.Matrix4(), scalaUno = new THREE.Vector3(1, 1, 1), misto = new THREE.Matrix4();
@@ -218,11 +297,11 @@ export async function avvia(app, codice) {
     const gg = m.dita.joints, polso = gg.wrist, centro = gg["middle-finger-phalanx-proximal"]; if (!polso || !centro) return;
     const f = m.forma ??= { ossa: new Map(), p: new THREE.Vector3(), q: new THREE.Quaternion(), palmo: new THREE.Vector3(), pronta: false, ferma: false, persa: 0 };
     const riferimento = f.ferma || !centro.visible ? f.palmo : centro.position, dito = altraMano?.dita.joints["index-finger-tip"], pol2 = altraMano?.dita.joints["middle-finger-phalanx-proximal"];
-    const d = Math.min(dito?.visible ? dito.position.distanceTo(riferimento) : 9, pol2?.visible ? pol2.position.distanceTo(riferimento) : 9);
+    const d = m.libera ? 9 : Math.min(dito?.visible ? dito.position.distanceTo(riferimento) : 9, pol2?.visible ? pol2.position.distanceTo(riferimento) : 9);
     if (f.pronta && d < (f.ferma ? 0.28 : 0.24)) { // l'errore può iniziare un attimo prima: se poco fa era un pugno, vale il pugno
       if (!f.ferma && f.pugno && performance.now() - f.quando < 2500) for (const [n, x] of f.pugno) f.ossa.get(n)?.copy(x);
       f.ferma = true;
-    } else if (d < 9 || !altraMano?.input) f.ferma = false; // se l'altra mano sparisce del tutto, si aspetta che torni
+    } else if (d < 9 || m.libera || !altraMano?.input) f.ferma = false; // se l'altra mano sparisce del tutto, si aspetta che torni
     if (!f.ferma) {
       if (!polso.visible || !centro.visible) return;
       f.p.copy(polso.position); f.q.copy(polso.quaternion); f.palmo.copy(centro.position); f.persa = 0; inverso.copy(polso.matrix).invert(); f.pronta = true;
@@ -250,6 +329,7 @@ export async function avvia(app, codice) {
 
   // --- pannelli ---
   const mini = new Pannello(0.13, 0.05, 416, 160), tavolozza = new Pannello(0.2, 0.25, 640, 800), grande = new Pannello(1.2, 0.68, 1200, 680); scena.add(grande.mesh); scena.add(tavolozza.mesh); scena.add(mini.mesh);
+  const avviso = new Pannello(0.52, 0.09, 1040, 180), etichetta = new Pannello(0.17, 0.056, 544, 180); for (const p of [avviso, etichetta]) { p.mesh.visible = false; p.mesh.renderOrder = 40; scena.add(p.mesh); } avviso.mesh.material.depthTest = false; avviso.mesh.renderOrder = 70;
   tavolozza.alto = 0.25; mini.alto = 0.05; tavolozza.mesh.scale.setScalar(0.92);
   // l'orologio al polso, nello stesso stile della mano, e il fascio di luce che proietta la tavolozza
   const orologio = new THREE.Group(), quadrante = new THREE.MeshBasicMaterial({ color: "#fff1dc" });
@@ -257,17 +337,17 @@ export async function avvia(app, codice) {
     cint.scale.set(1, 0.8, 2.1); cassa.position.y = 0.0285; vetro.position.y = 0.0335; orologio.add(cint, cassa, vetro); cint.renderOrder = cassa.renderOrder = 6; vetro.renderOrder = 7; orologio.visible = false; scena.add(orologio); }
   const raggi = new THREE.BufferGeometry(); raggi.setAttribute("position", new THREE.BufferAttribute(new Float32Array(15), 3)); raggi.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1]);
   const fascio = new THREE.Mesh(raggi, new THREE.MeshBasicMaterial({ color: "#fff1dc", transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false, fog: false, blending: THREE.AdditiveBlending })); fascio.frustumCulled = false; fascio.visible = false; scena.add(fascio);
-  // la tanica del colore: il manico sta nel pugno, il corpo dal lato del palmo, la bocca in alto
-  const BOCCA = 0.086, tanica = new THREE.Group(), liquido = new THREE.MeshLambertMaterial(), plastica = new THREE.MeshLambertMaterial({ color: "#d9cff2", emissive: "#3a2d5c" });
-  { const sagoma = (w, h, a) => { const f = new THREE.Shape(), x = w / 2, y = h / 2; f.moveTo(-x + a, -y); f.lineTo(x - a, -y); f.quadraticCurveTo(x, -y, x, -y + a); f.lineTo(x, y - a); f.quadraticCurveTo(x, y, x - a, y); f.lineTo(-x + a, y); f.quadraticCurveTo(-x, y, -x, y - a); f.lineTo(-x, -y + a); f.quadraticCurveTo(-x, -y, -x + a, -y); return f; };
-    const pezzo = (g, m, x, y, z, o = 0) => { const p = new THREE.Mesh(g, m); p.position.set(x, y, z); p.renderOrder = o; tanica.add(p); return p; };
-    pezzo(new THREE.CapsuleGeometry(0.01, 0.084, 4, 12), plastica, 0, -0.004, 0);
-    for (const y of [-0.046, 0.038]) pezzo(new THREE.CapsuleGeometry(0.008, 0.05, 4, 10).rotateZ(Math.PI / 2), plastica, 0.028, y, 0);
-    pezzo(new THREE.ExtrudeGeometry(sagoma(0.056, 0.082, 0.012), { depth: 0.044, bevelEnabled: false, curveSegments: 5 }), liquido, BOCCA, -0.008, -0.022);
-    pezzo(new THREE.ExtrudeGeometry(sagoma(0.066, 0.098, 0.016), { depth: 0.05, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 6 }), pelle, BOCCA, -0.006, -0.025, 6);
-    pezzo(new THREE.CylinderGeometry(0.027, 0.027, 0.016, 28, 1, true), plastica, BOCCA, 0.051, 0).material = new THREE.MeshLambertMaterial({ color: "#d9cff2", emissive: "#3a2d5c", side: THREE.DoubleSide });
-    pezzo(new THREE.TorusGeometry(0.027, 0.0035, 8, 32).rotateX(Math.PI / 2), plastica, BOCCA, 0.059, 0); pezzo(new THREE.CircleGeometry(0.0265, 28).rotateX(-Math.PI / 2), liquido, BOCCA, 0.053, 0);
-    tanica.visible = false; scena.add(tanica); }
+  // i barattoli: la parte stretta (3 cm) sta nella mano, la bocca svasata sporge sopra il pugno
+  const plastica = new THREE.MeshLambertMaterial({ color: "#d9cff2", emissive: "#3a2d5c" }), liquido = new THREE.MeshLambertMaterial(), acqua = new THREE.MeshLambertMaterial({ color: "#6fd0ff", emissive: "#1d5f86" });
+  function barattolo(dentro) {
+    const g = new THREE.Group(), tornio = (p, m, o = 0) => { const x = new THREE.Mesh(new THREE.LatheGeometry(p.map(([r, y]) => new THREE.Vector2(r, y)), 28), m); x.renderOrder = o; g.add(x); };
+    tornio([[0, -0.052], [0.0125, -0.052], [0.0125, 0.036], [0.028, 0.054], [0.028, 0.071], [0, 0.071]], dentro);
+    tornio([[0, -0.058], [0.0145, -0.058], [0.016, -0.055], [0.016, 0.036], [0.032, 0.053], [0.032, 0.082]], pelle, 6);
+    for (const [r, y] of [[0.032, 0.082], [0.016, -0.056]]) { const b = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0028, 8, 32).rotateX(Math.PI / 2), plastica); b.position.y = y; g.add(b); }
+    g.visible = false; scena.add(g); return g;
+  }
+  const tanica = barattolo(liquido), secchio = barattolo(acqua);
+  const perdite = [0, 1, 2].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(0.0065, 8, 6), liquido); g.visible = false; scena.add(g); return g; });
   const cerchio = new THREE.Mesh(new THREE.TorusGeometry(1, 0.012, 8, 64).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#fff1dc", transparent: true, opacity: 0.55 })); cerchio.visible = false; scena.add(cerchio);
   // tutto segue il pugno: A lungo il manico, F verso le nocche, W verso il palmo, C centro del pugno
   const A = new THREE.Vector3(), F = new THREE.Vector3(), C = new THREE.Vector3(), Z = new THREE.Vector3(), Y = new THREE.Vector3(), W = new THREE.Vector3(), K = new THREE.Matrix4(), QR = new THREE.Quaternion(), QS = new THREE.Quaternion(), ALTO = new THREE.Vector3(0, 1, 0), POLSO = new THREE.Vector3();
@@ -275,33 +355,34 @@ export async function avvia(app, codice) {
     const nuda = !!m.input.hand, liscio = subito ? 1 : 1 - Math.exp(-dt * 20);
     if (nuda) {
       const ind = punto(m, "index-finger-phalanx-proximal", A), mig = punto(m, "pinky-finger-phalanx-proximal", Z), med = punto(m, "middle-finger-phalanx-proximal", C), pol = punto(m, "wrist", POLSO); if (!ind || !mig || !med || !pol) return;
-      F.copy(med).sub(pol); A.sub(Z).normalize(); F.addScaledVector(A, -F.dot(A)).normalize(); W.crossVectors(F, A).multiplyScalar(m.lato === "left" ? 1 : -1); C.addScaledVector(W, 0.028).addScaledVector(F, -0.008);
+      F.copy(med).sub(pol); A.sub(Z).normalize(); F.addScaledVector(A, -F.dot(A)).normalize(); W.crossVectors(F, A).multiplyScalar(m.lato === "left" ? 1 : -1); C.addScaledVector(W, 0.03).addScaledVector(F, -0.004);
     } else {
       m.raggio.getWorldPosition(C); m.raggio.getWorldQuaternion(QS); A.set(0, 1, 0).applyQuaternion(QS); F.set(0, 0, -1).applyQuaternion(QS); W.set(m.lato === "left" ? 1 : -1, 0, 0).applyQuaternion(QS);
     }
     tanica.visible = pan === tavolozza;
     tanica.position.lerp(C, liscio); tanica.quaternion.slerp(QS.setFromRotationMatrix(K.makeBasis(W, A, Z.crossVectors(W, A))), liscio); tanica.updateMatrixWorld();
     if (!nuda) return;
-    orologio.visible = true; quadrante.color.set(COLORI[S ? S.turno % S.n : 0]).lerp(BIANCO, 0.35);
+    orologio.visible = true; quadrante.color.set(COLORI[S ? S.turno % S.O.n : 0]).lerp(BIANCO, 0.35);
     Y.copy(W).negate(); orologio.quaternion.slerp(QS.setFromRotationMatrix(K.makeBasis(Z.crossVectors(Y, F), Y, F)), liscio); orologio.position.lerp(POLSO.addScaledVector(F, -0.014), liscio); orologio.updateMatrixWorld();
-    const t = 0.62; Z.copy(F).multiplyScalar(-Math.cos(t)).addScaledVector(A, Math.sin(t)); Y.copy(A).multiplyScalar(Math.cos(t)).addScaledVector(F, Math.sin(t)); C.addScaledVector(A, 0.1).addScaledVector(F, 0.07).addScaledVector(W, -0.07);
+    const t = 0.62; Z.copy(F).multiplyScalar(-Math.cos(t)).addScaledVector(A, Math.sin(t)); Y.copy(A).multiplyScalar(Math.cos(t)).addScaledVector(F, Math.sin(t)); C.addScaledVector(A, 0.1).addScaledVector(F, 0.09).addScaledVector(W, -0.09);
     QR.setFromRotationMatrix(K.makeBasis(W.crossVectors(Y, Z), Y, Z)); QS.setFromRotationMatrix(K.lookAt(testa, C, ALTO)); QR.slerp(QS, 0.45);
     C.addScaledVector(Y.set(0, 1, 0).applyQuaternion(QR), pan.alto / 2 * pan.mesh.scale.y);
     pan.mesh.position.lerp(C, liscio); pan.mesh.quaternion.slerp(QR, liscio); pan.mesh.updateMatrixWorld();
     const lx = pan === mini ? 0.065 : 0.1, ly = pan.alto / 2, v = raggi.attributes.position; v.setXYZ(0, ...orologio.localToWorld(Y.set(0, 0.034, 0)).toArray());
-    [[-lx, -ly], [lx, -ly], [lx, ly], [-lx, ly]].forEach(([x, y], i) => v.setXYZ(i + 1, ...pan.mesh.localToWorld(Y.set(x * 0.94, y * 0.96, -0.001)).toArray())); v.needsUpdate = true; fascio.visible = true;
+    [[-lx, -ly], [lx, -ly], [lx, ly], [-lx, ly]].forEach(([x, y], i) => v.setXYZ(i + 1, ...pan.mesh.localToWorld(Y.set(x * 0.94, y * 0.96, -0.001)).toArray())); v.needsUpdate = true; fascio.visible = pan.mesh.visible;
   }
   const BIANCO = new THREE.Color("#ffffff");
   const disegnaMini = () => mini.disegna("m", () => { const su = mini.tasto("r", 0, 0, 416, 160, () => { posa = true; }); mini.riquadro(0, 0, 416, 160, 44, su ? "#fff1dc" : "#54447f"); mini.scritta("Ricentra", 208, 84, 64, su ? "#1f1733" : "#fff1dc"); });
   const tempo = () => { const s = Math.ceil((S?.resta || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   function disegnaTavolozza() {
     const p = tavolozza, sec = Math.ceil((S?.resta || 0) / 1000);
-    p.disegna([parola?.p, tempo(), tinta, spessore, gomma, S?.pausa, rete, S?.turno, Math.round(coloreVisto * 50), !colore].join(), () => {
-      p.riquadro(0, 0, 640, 800, 48, COLORI[S.turno % S.n]); p.riquadro(8, 8, 624, 784, 41, "#3a2d5c");
+    p.disegna([parola?.p, tempo(), tinta, spessore, gomma, S?.pausa, rete, S?.turno, Math.round(coloreVisto * 50), !colore, bucato, S?.rubati].join(), () => {
+      p.riquadro(0, 0, 640, 800, 48, COLORI[S.turno % S.O.n]); p.riquadro(8, 8, 624, 784, 41, "#3a2d5c");
       p.scritta(parola?.p ?? "", 320, 72, 72, "#fff1dc", 600, 580);
-      p.scritta(rete !== "collegato" ? "TV scollegata" : S?.pausa ? "In pausa" : !colore ? "Colore finito: intingi l'indice!" : `${tempo()}  ·  ${parola?.punti ?? 0} ${parola?.punti === 1 ? "punto" : "punti"}`, 320, 145, 40, sec <= 10 || !colore ? "#ffd23f" : "#cfc3ea", 500);
+      p.scritta(rete !== "collegato" ? "TV scollegata" : S?.pausa ? "In pausa" : bucato ? "Buco! Tappalo con l'indice" : !colore ? "Colore finito: intingi l'indice!" : `${tempo()}  ·  ${parola?.punti ?? 0} ${parola?.punti === 1 ? "punto" : "punti"}`, 320, 145, 40, sec <= 10 || !colore || bucato ? "#ffd23f" : "#cfc3ea", 500);
       TINTE.forEach((c, i) => {
-        const x = 40 + (i % 5) * 114, y = 195 + Math.floor(i / 5) * 114, su = p.tasto("c" + i, x, y, 104, 104, () => { tinta = i; gomma = false; });
+        const x = 40 + (i % 5) * 114, y = 195 + Math.floor(i / 5) * 114, qui = libero(i), su = qui && p.tasto("c" + i, x, y, 104, 104, () => { cambiaTinta(i); gomma = false; });
+        if (!qui) { p.riquadro(x + 12, y + 12, 80, 80, 24, "#1f1733"); p.x.strokeStyle = "#7c69ad"; p.x.lineWidth = 7; p.x.lineCap = "round"; p.x.beginPath(); p.x.moveTo(x + 36, y + 36); p.x.lineTo(x + 68, y + 68); p.x.moveTo(x + 68, y + 36); p.x.lineTo(x + 36, y + 68); p.x.stroke(); return; }
         if (!gomma && i === tinta) p.riquadro(x, y, 104, 104, 34, "#fff1dc"); else if (su) p.riquadro(x, y, 104, 104, 34, "#7c69ad");
         p.riquadro(x + 12, y + 12, 80, 80, 24, "#1f1733"); const l = 72 * (0.14 + 0.86 * coloreVisto); p.riquadro(x + 52 - l / 2, y + 52 - l / 2, l, l, l * 0.29, c);
       });
@@ -317,27 +398,27 @@ export async function avvia(app, codice) {
     });
   }
   function disegnaGrande() {
-    const p = grande, a = S ? S.turno % S.n : 0, nome = S?.squadre[a].nome, k = COLORI[a];
+    const p = grande, a = S ? S.turno % S.O.n : 0, nome = S?.squadre[a].nome, k = COLORI[a];
     const base = (t, s) => { p.riquadro(0, 0, 1200, 680, 60, S && S.fase !== "attesa" && S.fase !== "finale" ? k : "#54447f"); p.riquadro(12, 12, 1176, 656, 50, "#3a2d5c"); p.scritta(t, 600, 120, 84, "#fff1dc", 600, 1100); if (s) p.scritta(s, 600, 215, 46, "#cfc3ea", 500, 1100); };
     const modo = rete !== "collegato" ? "rete" : !S || S.fase === "attesa" ? "attesa" : S.fase === "gioco" ? (offerta ? "scelta" : "") : S.fase;
     grande.mesh.visible = !!modo && !(modo === "rete" && parola); if (!grande.mesh.visible) return;
-    p.disegna([modo, nome, offerta, S?.iniziato && tempo(), aMani()].join(), () => {
+    p.disegna([modo, nome, offerta, S?.iniziato && tempo(), aMani(), S?.parole.length].join(), () => {
       if (modo === "rete") base("Mi ricollego alla TV…", "Resta con il visore acceso, ci penso io.");
-      if (modo === "attesa") base("Tutto pronto", "Premete «Inizia» sul telefono.");
-      if (modo === "esito") base({ ok: "Indovinata!", passa: "Turno finito" }[S.motivo] || "Tempo scaduto!", "Togli il visore e passalo all'altra squadra.");
+      if (modo === "attesa") base("Tutto pronto", "Dal telefono, ingranaggio e poi «Inizia».");
+      if (modo === "esito") base(S.O.parole > 1 ? "Turno finito!" : { ok: "Indovinata!", passa: "Turno finito" }[S.motivo] || "Tempo scaduto!", "Togli il visore e passalo all'altra squadra.");
       if (modo === "finale") base("Partita finita", "Il risultato è sulla TV.");
       if (modo === "pronto") {
         base(`Tocca a ${nome}`, aMani() ? "Punta il pulsante con la mano e unisci pollice e indice." : "Le parole le vedi solo tu. Punta il pulsante e premi il grilletto.");
         const su = p.tasto("pronto", 330, 330, 540, 190, () => filo.invia({ t: "pronto" })); p.riquadro(330, 330, 540, 190, 60, su ? "#fff1dc" : k); p.scritta("Sono pronto", 600, 428, 74, "#1f1733");
       }
       if (modo === "scelta") {
-        base("Scegli cosa disegnare", S.iniziato ? `Il tempo corre: ${tempo()}` : "Il tempo parte quando scegli.");
+        base(S.O.parole > 1 ? `Parola ${S.parole.length + 1} di ${S.O.parole}` : "Scegli cosa disegnare", S.iniziato ? `Il tempo corre: ${tempo()}` : "Il tempo parte quando scegli.");
         offerta.forEach((w, i) => {
           const x = 50 + i * 375, su = p.tasto("w" + i, x, 280, 350, 340, () => scegli(i));
           p.riquadro(x, 280, 350, 340, 50, su ? k : "#fff1dc");
           const righe = w.length > 11 && w.includes(" ") ? spezza(w) : [w];
           righe.forEach((r, j) => p.scritta(r, x + 175, 410 + (j - (righe.length - 1) / 2) * 62, 62, "#1f1733", 600, 310));
-          p.scritta(`${i + 1} ${i ? "punti" : "punto"}`, x + 175, 560, 42, "#5b4a86", 600);
+          p.scritta(`${S.O["p" + i]} ${S.O["p" + i] === 1 ? "punto" : "punti"}`, x + 175, 560, 42, "#5b4a86", 600);
         });
       }
     });
@@ -345,8 +426,8 @@ export async function avvia(app, codice) {
   const spezza = (w) => { const p = w.split(" "); let m = 1, best = 99; for (let i = 1; i < p.length; i++) { const d = Math.abs(p.slice(0, i).join(" ").length - p.slice(i).join(" ").length); if (d < best) { best = d; m = i; } } return [p.slice(0, m).join(" "), p.slice(m).join(" ")]; };
 
   // --- ciclo ---
-  const ray = new THREE.Raycaster(), P = new THREE.Vector3(), PL = new THREE.Vector3(), centroD = new THREE.Vector3(), VA = new THREE.Vector3(), scatola = new THREE.Box3(), O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), testaQ = new THREE.Quaternion(), E = new THREE.Euler(-0.55, 0, 0), QT = new THREE.Quaternion().setFromEuler(E);
-  let prima = 0, inviato = 0, gesto = null, giro = null, attesaGiro = 0, toccato = false, ultimoPan = null, fuori = 0, intinto = false, onda = 0, fatto = false, mosso = false;
+  const ray = new THREE.Raycaster(), P = new THREE.Vector3(), PL = new THREE.Vector3(), centroD = new THREE.Vector3(), VA = new THREE.Vector3(), scatola = new THREE.Box3(), O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler(-0.55, 0, 0), QT = new THREE.Quaternion().setFromEuler(E);
+  let prima = 0, inviato = 0, gesto = null, giro = null, attesaGiro = 0, toccato = false, ultimoPan = null, fuori = 0, intinto = false, onda = 0, schizzo = 0, versoSe = false, fatto = false, mosso = false, verdetto = { v: 0, t: 0, fatto: false }, ticTinta = 0, passate = new Map();
   render.setAnimationLoop((ora) => {
     if (!render.xr.isPresenting) return;
     const dt = Math.min(0.1, (ora - prima) / 1000); prima = ora;
@@ -361,13 +442,15 @@ export async function avvia(app, codice) {
       grande.mesh.position.copy(testa).addScaledVector(D, 1.25); grande.mesh.position.y = Math.max(0.8, testa.y - 0.08); grande.mesh.lookAt(testa.x, grande.mesh.position.y, testa.z);
     }
     const penna = mani.find((m) => m.input && m.lato === destra) || mani.find((m) => m.input), altra = mani.find((m) => m.input && m !== penna);
-    const disegna = puoDisegnare(); if (altra?.input.hand) tieniForma(altra, penna?.input.hand ? penna : null, dt);
-    for (const m of mani) if (m.input?.hand) leggiDita(m);
-    tavolozza.mesh.visible = !!altra && !!parola;
+    const disegna = puoDisegnare(); if (penna?.input.hand) leggiDita(penna);
+    if (altra?.input.hand) { altra.libera = !!(penna?.input.hand && pollice(penna)); tieniForma(altra, penna?.input.hand ? penna : null, dt); leggiDita(altra); }
+    const dopo = fulmine ? performance.now() - fulmine : -1; // il fulmine: due secondi di sfarfallio, poi la tavolozza sparisce
+    tavolozza.mesh.visible = !!altra && !!parola && (dopo < 0 || (dopo < 2000 && Math.sin(dopo / 37) + Math.sin(dopo / 91) > dopo / 1300 - 0.9));
     mini.mesh.visible = !!altra && !parola && grande.mesh.visible;
     const pan = mini.mesh.visible ? mini : tavolozza, cambiato = pan !== ultimoPan; ultimoPan = pan;
     orologio.visible = fascio.visible = tanica.visible = false;
-    if (altra && pan.mesh.visible) impugna(altra, pan, testa, dt, cambiato || !altra.impugnata); if (altra) altra.impugnata = pan.mesh.visible;
+    const tiene = !!altra && (pan.mesh.visible || !!parola); if (tiene) impugna(altra, pan, testa, dt, cambiato || !altra.impugnata); if (altra) altra.impugnata = tiene;
+    viviDispetti(dt, ora, penna, altra, disegna, dopo);
     coloreVisto += (colore - coloreVisto) * (1 - Math.exp(-dt * 9)); if (Math.abs(colore - coloreVisto) < 0.004) coloreVisto = colore; liquido.color.set(TINTE[tinta]); liquido.emissive.copy(liquido.color).multiplyScalar(0.35);
     onda = Math.max(0, onda - dt * 2.5); tanica.scale.setScalar(1 + onda * 0.12 + (!colore ? 0.05 + 0.05 * Math.sin(ora / 110) : 0)); if (tanica.visible) tanica.updateMatrixWorld();
     if (altra && !altra.input.hand) { altra.raggio.getWorldPosition(P); altra.raggio.getWorldQuaternion(Q); pan.mesh.position.set(0, pan === mini ? 0.06 : 0.1, -0.12).applyQuaternion(Q).add(P); pan.mesh.quaternion.copy(Q).multiply(QT); pan.mesh.updateMatrixWorld(); }
@@ -382,9 +465,9 @@ export async function avvia(app, codice) {
       // intingere: la punta dell'indice (o della penna) scende nella bocca della tanica
       let inTanica = false, dTanica = 9;
       if (tanica.visible && (!mano || penna.viste)) {
-        const q = tanica.worldToLocal(V1.copy(mano ? penna.indice : penna.punta.getWorldPosition(V2))), lato = Math.hypot(q.x - BOCCA, q.z); dTanica = Math.hypot(lato, q.y - 0.05); inTanica = lato < 0.055 && q.y > -0.07 && q.y < 0.12;
-        if (!intinto && !attivo && lato < 0.036 && q.y < 0.05 && q.y > -0.06) { intinto = true; if (colore < 1) { colore = Math.min(1, colore + SORSO); onda = 1; suono(260 + colore * 260, 620 + colore * 500, 0.14); vibra(penna, 0.6, 50); } }
-        else if (intinto && (lato > 0.05 || q.y > 0.068)) intinto = false;
+        const q = tanica.worldToLocal(V1.copy(mano ? penna.indice : penna.punta.getWorldPosition(V2))), lato = Math.hypot(q.x, q.z); dTanica = Math.hypot(lato, q.y - 0.075); inTanica = lato < 0.055 && q.y > -0.03 && q.y < 0.15;
+        if (!intinto && !attivo && lato < 0.038 && q.y < 0.076 && q.y > 0) { intinto = true; if (bucato) { bucato = false; finitoDispetto("buco"); annuncia("Buco tappato!", 1800); } if (colore < 1) { colore = Math.min(1, colore + 1 / (S?.O.immersioni || 4)); onda = 1; suono(260 + colore * 260, 620 + colore * 500, 0.14); vibra(penna, 0.6, 50); } }
+        else if (intinto && (lato > 0.052 || q.y > 0.094)) intinto = false;
       } else intinto = false;
       const LX = pan === mini ? 0.13 : 0.2, LY = pan === mini ? 0.05 : 0.25;
       // con le dita la tavolozza si tocca con la punta dell'indice
@@ -401,50 +484,134 @@ export async function avvia(app, codice) {
       for (const p of [tavolozza, mini, grande]) { const id = p === pann ? tasto?.id ?? null : null; if (id !== p.sopra) { p.sopra = id; if (id) vibra(penna, 0.15, 12); } }
       const b = mano ? [] : penna.input.gamepad?.buttons || [], g = !mano ? b[0]?.value || 0 : !penna.viste ? 0 : penna.stretta < 0.016 ? 1 : penna.stretta < 0.03 ? 0.35 : 0, era = penna.premuto; penna.premuto = era ? g > 0.25 : g > 0.45;
       penna.punta.getWorldPosition(P); PL.copy(P); disegno.gruppo.worldToLocal(PL);
-      // gesti: indice alzato o pistola = gira; palmo aperto in avanti = allontana e avvicina; dito medio = scatto d'artista
-      const vicinoTav = (pan.mesh.visible && P.distanceTo(pan.mesh.position) < 0.28) || dTanica < 0.2, puo = disegna && !attivo && !gesto && disegno.tratti.size > 0;
-      const vuole = !puo ? null : mano ? (penna.viste && (giro || !vicinoTav) ? gestoMano(penna, giro?.tipo) : null) : (penna.input.gamepad?.buttons[1]?.value || 0) > 0.5 ? "gira" : null;
+      // con il palmo o le dita rivolti verso di sé non si disegna: è la posizione del menu del visore
+      if (mano) { const t = telaio(penna); versoSe = t.ok && (t.palmo > (versoSe ? 0.35 : 0.5) || t.dita > (versoSe ? 0.35 : 0.5)); } else versoSe = false;
+      // gesti: indice alzato o pistola = gira; palmo aperto in avanti = allontana e avvicina; barattolo pompato tre volte = acqua; dito medio = scatto d'artista
+      const vicinoTav = (pan.mesh.visible && P.distanceTo(pan.mesh.position) < 0.22) || dTanica < 0.15, puo = disegna && !attivo && !gesto && disegno.tratti.size > 0;
+      let vuole = !puo || verdetto.v ? null : mano ? (penna.viste && penna.telaio.ok ? gestoMano(penna, giro?.tipo) : null) : (penna.input.gamepad?.buttons[1]?.value || 0) > 0.5 ? "gira" : null;
+      if (vicinoTav && !giro && vuole !== "pompa") vuole = null;
       if (vuole !== "medio") fatto = false;
       attesaGiro = vuole === (giro?.tipo ?? null) || (vuole === "medio" && fatto) ? 0 : attesaGiro + dt;
-      if (attesaGiro > (!mano ? 0 : giro ? 0.12 : vuole === "medio" ? 0.45 : 0.2)) {
+      if (attesaGiro > (!mano ? 0 : giro ? 0.25 : vuole === "medio" ? 0.45 : 0.2)) {
         attesaGiro = 0; if (giro) mosso = true; giro = null;
-        if (vuole === "medio") { fatto = true; scatto(); } else if (vuole) { giro = { tipo: vuole, mano: new THREE.Vector3().copy(mano ? punto(penna, "index-finger-phalanx-proximal", V1) || P : O) }; vibra(penna); }
+        if (vuole === "medio") { fatto = true; scatto(); } else if (vuole) { D.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(); giro = { tipo: vuole, avanti: D.clone(), colpi: 0, verso: 0, estremo: null, quando: ora, mano: new THREE.Vector3().copy(mano ? punto(penna, "index-finger-phalanx-proximal", V1) || P : O) }; vibra(penna); }
       }
       if (giro && (!disegna || !disegno.tratti.size)) giro = null;
       const assi = !mano && puo ? penna.input.gamepad?.axes || [] : [], sx = Math.abs(assi[2] || 0) > 0.25 ? assi[2] : 0, sy = Math.abs(assi[3] || 0) > 0.25 ? assi[3] : 0;
-      if (giro || sx || sy) {
+      secchio.visible = giro?.tipo === "pompa" && penna.telaio.ok;
+      if (secchio.visible) { // conta le pompate: avvicina e allontana, tre volte
+        const t = penna.telaio, l = 1 - Math.exp(-dt * 22); secchio.position.copy(t.C); secchio.quaternion.slerp(QS.setFromRotationMatrix(K.makeBasis(t.W, t.A, Z.crossVectors(t.W, t.A))), giro.estremo === null ? 1 : l);
+        const s = V2.copy(t.C).sub(testa).dot(giro.avanti); giro.estremo ??= s; schizzo = Math.max(0, schizzo - dt * 4); secchio.scale.setScalar(1 + schizzo * 0.14 + giro.colpi * 0.03);
+        const passo = s - giro.estremo; if (giro.verso >= 0 ? passo > 0 : passo < 0) giro.estremo = s; // si continua nello stesso verso
+        if (giro.verso >= 0 ? passo < -0.05 : passo > 0.05) { giro.verso = passo < 0 ? -1 : 1; giro.estremo = s; giro.quando = ora; schizzo = 1; if (giro.verso > 0) giro.colpi++; if (giro.colpi < 3) fruscio(0.16, 0.12); }
+        if (ora - giro.quando > 1600) { giro.colpi = 0; giro.verso = 0; giro.estremo = s; giro.quando = ora; }
+        if (giro.colpi >= 3) { getta(secchio.localToWorld(V2.set(0, 0.08, 0))); giro = null; secchio.visible = false; }
+      } else if (giro || sx || sy) {
         disegno.scatola(scatola); scatola.getSize(V2); const largo = Math.max(0.15, Math.hypot(V2.x, V2.z) / 2 + 0.05), basso = V2.y / 2; disegno.gruppo.localToWorld(scatola.getCenter(centroD));
-        const avanti = VA.copy(centroD).sub(testa).setY(0), lontano = avanti.length(); avanti.normalize(); D.set(-avanti.z, 0, avanti.x); // D: la destra di chi guarda il disegno
+        // "avanti" e "destra" (D) dipendono dallo sguardo all'inizio del gesto, non da dove è finito il disegno
+        if (giro) giro.avanti.lerp(V1.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(), 1 - Math.exp(-dt * 3)).normalize(); // se ci si gira durante il gesto, la direzione segue
+        const avanti = giro ? VA.copy(giro.avanti) : VA.set(0, 0, -1).applyQuaternion(testaQ).setY(0).normalize(); D.set(-avanti.z, 0, avanti.x);
         let angolo = sx * 2.4 * dt, passo = -sy * 1.4 * dt; const ora2 = giro && (mano ? punto(penna, "index-finger-phalanx-proximal", V1) : V1.copy(O));
         if (ora2) {
           V2.copy(giro.mano); giro.mano.lerp(ora2, 1 - Math.exp(-dt * 18)); const d = V2.subVectors(giro.mano, V2), svelto = Math.min(1, d.length() / Math.max(dt, 0.001) / 0.5); // più la mano è veloce, più rende: con calma si è precisi
-          if (d.length() < 0.2) { if (giro.tipo === "gira") angolo += d.dot(D) * (11 + 11 * svelto); else passo += d.dot(avanti) * (2.5 + 3 * svelto); }
+          if (d.length() < 0.2) { if (giro.tipo === "gira") angolo += d.dot(D) * (15 + 6 * svelto); else passo += d.dot(avanti) * (2.5 + 3 * svelto); }
         }
         if (angolo) disegno.gira(centroD, angolo);
-        if (passo) { passo = Math.min(5, Math.max(0.35, lontano + passo)) - lontano; if (lontano > 0.05) { disegno.sposta(V2.copy(avanti).multiplyScalar(passo)); centroD.addScaledVector(avanti, passo); } }
+        if (passo) { // il disegno scorre sulla linea dello sguardo e intanto torna al centro della vista
+          V2.copy(centroD).sub(testa).setY(0); const lontano = V2.dot(avanti), arrivo = Math.min(5, Math.max(0.45, lontano + passo)), svelta = Math.abs(passo) + 2.5 * dt, nuovo = lontano + Math.min(svelta, Math.max(-svelta, arrivo - lontano)); V2.addScaledVector(avanti, -lontano).multiplyScalar(Math.exp(-Math.abs(passo) * 5));
+          V2.addScaledVector(avanti, nuovo).add(V1.copy(testa).setY(0)).setY(centroD.y).sub(centroD); disegno.sposta(V2); centroD.add(V2);
+        }
         mosso = true; cerchio.position.copy(centroD).setY(centroD.y - basso - 0.03); cerchio.scale.set(largo, 1, largo);
       }
-      cerchio.visible = !!(giro || sx || sy); if (giro) { penna.linea.visible = false; penna.punta.visible = false; } else penna.punta.visible = true;
-      if (giro) { /* mentre si gira non si disegna */ }
-      else if (penna.premuto && !era) {
+      cerchio.visible = !!((giro && giro.tipo !== "pompa") || sx || sy); if (giro) { penna.linea.visible = false; penna.punta.visible = false; } else penna.punta.visible = !versoSe;
+      if (giro || verdetto.v || (bersaglio() && mano && pistola(penna).ok)) { /* mentre si fa un gesto non si disegna */ }
+      else if (penna.premuto && !era && !(bersaglio() && !mano && spara(O, D, true))) {
         if (pann) { if (tasto && !vicino) { vibra(penna, 0.6, 35); tasto.azione(); } }
-        else if (disegna && !inTanica) gomma ? (gesto = []) : iniziaTratto(PL);
+        else if (disegna && !inTanica && !versoSe) gomma ? (gesto = []) : iniziaTratto(PL);
       } else if (penna.premuto && disegna) { if (attivo) continua(PL, dt); }
-      if (gesto && penna.premuto) { if (cancellaVicino(PL, gesto)) vibra(penna, 0.5, 40); }
-      if ((!penna.premuto || !disegna) && attivo) fineTratto();
+      if (gesto && penna.premuto && !versoSe) { if (cancellaVicino(PL, gesto)) vibra(penna, 0.5, 40); }
+      if ((!penna.premuto || !disegna || versoSe) && attivo) fineTratto();
       if (!penna.premuto && gesto) { if (gesto.length) annulli.push({ tipo: "tolti", dati: gesto }); gesto = null; }
       const giu = (i) => { const x = !!b[i]?.pressed, y = penna.su[i]; penna.su[i] = x; return x && !y; };
       if (giu(4) && disegna) { annulla(); vibra(penna); }
       if (giu(5) && disegna) { gomma = !gomma; vibra(penna); }
     }
-    else cerchio.visible = false;
-    disegno.aggiorna(dt);
+    else cerchio.visible = secchio.visible = false;
+    disegno.aggiorna(dt); effetti.aggiorna(dt); effetti.davanti(testa, testaQ, 2.1, 1.7);
     if (ora - inviato > 50) {
       inviato = ora; spedisci(); if (mosso) { mosso = false; inviaRotazione(); }
       if (penna && S?.fase === "gioco") filo.invia({ t: "h", p: testa.toArray().map(tre), q: testaQ.toArray().map(tre), m: P.toArray().map(tre), r: Q.toArray().map(tre), c: gomma ? "#fff1dc" : TINTE[tinta] });
     }
+    if (!penna) { avviso.mesh.visible = false; }
     render.render(scena, cam);
   });
+  const DX = new THREE.Vector3(), DY = new THREE.Vector3(), DP = new THREE.Vector3(), IQ = new THREE.Quaternion();
+  function spara(da, dir, forte) { // colpisce se si sta mirando il piccione, con una decina di gradi di tolleranza
+    DX.copy(pic.p).sub(da).normalize(); const preso = DX.dot(dir) > 0.975; if (!forte) return preso;
+    suono(700, 90, 0.16, 0.4); if (!preso) return false;
+    effetti.scoppia(pic.p); filo.invia({ t: "pic", p: pic.p.toArray().map(tre), y: 0, f: 3 }); pic = null; finitoDispetto("piccione"); annuncia("Preso!", 1500); return true;
+  }
+  function viviDispetti(dt, ora, penna, altra, disegna, dopo) {
+    const adesso = performance.now(), fermo = !!S?.pausa;
+    // colore impazzito
+    if (S?.attivi?.colore > 0 && parola && !fermo && (ticTinta += dt) > 0.7) { ticTinta = 0; const l = TINTE.map((_, i) => i).filter((i) => i !== tinta && libero(i)); if (l.length) cambiaTinta(l[Math.floor(Math.random() * l.length)]); }
+    // buco nel barattolo: un pieno se ne va in 12 secondi
+    if (bucato && disegna) { const c = colore; colore = Math.max(0, colore - dt / 12); if (c > 0 && !colore) { fineTratto(); finito(); } }
+    perdite.forEach((g, i) => { g.visible = bucato && tanica.visible && colore > 0; if (g.visible) { const k = (ora / 550 + i / 3) % 1; g.position.copy(tanica.localToWorld(DX.set(0.014, -0.045, 0.012))); g.position.y -= k * k * 0.55; g.scale.setScalar(1 - k * 0.4); } });
+    // incendio
+    if (fuochi && !fermo) {
+      fuochi.t += dt; effetti.forza = Math.min(1, fuochi.t / S.O.dura_incendio); if ((fuochi.inviato += dt) > 0.4) { fuochi.inviato = 0; filo.invia({ t: "forza", k: tre(effetti.forza) }); }
+      if (fuochi.t >= S.O.dura_incendio) { annuncia("Bruciato!", 2000); brucia(); }
+    }
+    // piccione
+    if (pic && !fermo) {
+      pic.t += dt; const g = effetti.piccione; DP.copy(pic.p); effetti.battito = 1; let f = 0;
+      if (pic.fase === "arriva") { DX.copy(testa).addScaledVector(pic.d, 0.9).y += 0.4; const manca = DX.distanceTo(pic.p); pic.p.addScaledVector(DX.sub(pic.p).normalize(), Math.min(manca, dt * 1.15)); pic.p.y += Math.sin(ora / 170) * 0.25 * dt; if (manca < 0.08) { pic.fase = "sale"; pic.t = 0; } }
+      else if (pic.fase === "sale") { DX.copy(testa).y += 0.24; pic.p.lerp(DX, 1 - Math.exp(-dt * 5)); if (pic.t > 1) { pic.fase = "posa"; pic.t = 0; } }
+      else if (pic.fase === "posa") { f = 1; effetti.battito = 0; DX.copy(testa).y += 0.24; pic.p.lerp(DX, 1 - Math.exp(-dt * 16)); if (pic.t > 0.9) { pic.fase = "parte"; pic.t = 0; cacca = { k: 0, t: 0, via: 0, inviato: 1 }; annuncia("Pulisciti con la mano!", 3000); suono(160, 60, 0.7, 0.35); } }
+      else { f = 2; pic.p.addScaledVector(pic.d, -dt * 1.8).y += dt * 1.1; if (pic.t > 2.5) f = 4; }
+      DX.copy(pic.p).sub(DP); if (DX.x * DX.x + DX.z * DX.z > 1e-7 && pic.fase !== "posa") pic.y = Math.atan2(DX.x, DX.z); else if (pic.fase === "posa") pic.y = Math.atan2(pic.d.x, pic.d.z);
+      g.position.copy(pic.p); g.rotation.y = pic.y; g.visible = f < 4; if ((pic.inviato += dt) > 0.05 || f === 4) { pic.inviato = 0; filo.invia({ t: "pic", p: pic.p.toArray().map(tre), y: tre(pic.y), f }); }
+      if (f === 4) pic = null;
+      let mira = false;
+      if (bersaglio() && penna) {
+        if (penna.input.hand) {
+          const s = penna.viste ? pistola(penna) : PG, c = colpoPistola; if (!penna.viste) s.ok = false;
+          if (s.ok) {
+            mira = spara(s.da, s.dir); if (mira) c.mira = adesso; c.max = Math.max(c.max * Math.exp(-dt * 0.25), s.pollice); if (s.pollice > c.max * 0.92 && s.pollice > 0.055) c.pronto = true;
+            if (c.pronto && s.pollice < c.max * 0.8) { c.pronto = false; if (adesso - c.mira < 300) spara(s.da, DY.copy(pic.p).sub(s.da).normalize(), true); else suono(700, 90, 0.16, 0.3); } // conta la mira di un attimo prima: abbassando il pollice la mano si muove
+          } else { c.pronto = false; c.max = 0; }
+        } else mira = spara(penna.raggio.getWorldPosition(DP), DY.set(0, 0, -1).applyQuaternion(penna.raggio.getWorldQuaternion(IQ)));
+      }
+      effetti.mirino.visible = mira && !!pic; if (effetti.mirino.visible) { effetti.mirino.position.copy(pic.p); effetti.mirino.lookAt(testa); }
+    } else effetti.mirino.visible = false;
+    // la popò: cola, poi svanisce da sola o si pulisce passando la mano davanti agli occhi
+    if (cacca && !fermo) {
+      cacca.t += dt; cacca.k = Math.min(1, cacca.t / 1.3); IQ.copy(testaQ).invert();
+      for (const m of mani) {
+        const q = m.input && (m.input.hand ? punto(m, "middle-finger-phalanx-proximal", DP) : m.raggio.getWorldPosition(DP)); if (!q) { passate.delete(m); continue; }
+        q.sub(testa).applyQuaternion(IQ); const davanti = q.z < -0.06 && q.z > -0.5 && Math.abs(q.x) < 0.34 && Math.abs(q.y) < 0.24, p = passate.get(m);
+        if (davanti && p && !attivo) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d / Math.max(dt, 0.001) > 0.35 && d < 0.3) cacca.via += d / 0.95; } if (davanti) passate.set(m, (p || new THREE.Vector3()).copy(q)); else passate.delete(m);
+      }
+      const dura = S.O.dura_piccione, a = Math.max(0, Math.min(1 - cacca.via, (dura - cacca.t) / 0.8)); effetti.sporco.k = cacca.k; effetti.sporco.a = Math.min(1, a);
+      if ((cacca.inviato += dt) > 0.08 || a <= 0) { cacca.inviato = 0; filo.invia({ t: "cacca", k: a > 0 ? tre(cacca.k) : 0, a: tre(effetti.sporco.a) }); }
+      if (a <= 0) { effetti.sporco.k = 0; cacca = null; finitoDispetto("piccione"); }
+    }
+    // entrambi i pollici in su = indovinata, in giù = passa: vanno tenuti un secondo
+    const pp = penna?.input.hand && altra?.input.hand && disegna && S.O.pollici && !attivo ? [pollice(penna), pollice(altra)] : [0, 0], v = pp[0] === pp[1] ? pp[0] : 0;
+    if (!v) { verdetto.v = 0; verdetto.t = 0; verdetto.fatto = false; } else { if (v !== verdetto.v) { verdetto.t = 0; verdetto.fatto = false; } verdetto.v = v; verdetto.t += dt; if (verdetto.t > 1 && !verdetto.fatto) { verdetto.fatto = true; filo.invia({ t: "verdetto", ok: v > 0 }); suono(v > 0 ? 500 : 350, v > 0 ? 1000 : 180, 0.3); } }
+    // scritte: avviso davanti agli occhi e, dopo il fulmine, la parola sopra il polso
+    const gesto2 = verdetto.v && verdetto.t > 0.15 && !verdetto.fatto, testoA = gesto2 ? (verdetto.v > 0 ? "Indovinata…" : "Passo…") : adesso < avvisoFino && parola ? avvisoT : ""; avviso.mesh.visible = !!testoA;
+    if (testoA) {
+      DX.set(0, -0.31, -0.8).applyQuaternion(testaQ).add(testa); if (avviso.nuovo !== testoA) { avviso.nuovo = testoA; if (!avviso.prima) avviso.mesh.position.copy(DX); } avviso.prima = true; avviso.mesh.position.lerp(DX, 1 - Math.exp(-dt * 7)); avviso.mesh.lookAt(testa);
+      const k = gesto2 ? Math.round(Math.min(1, verdetto.t) * 20) / 20 : 0; avviso.disegna(testoA + k, () => { avviso.riquadro(0, 0, 1040, 180, 60, "#ffd23f"); avviso.riquadro(9, 9, 1022, 162, 52, "#3a2d5c"); if (k) avviso.riquadro(9, 9, Math.max(104, 1022 * k), 162, 52, verdetto.v > 0 ? "#1f8f7d" : "#8c2f3c"); avviso.scritta(testoA, 520, 94, 66, "#fff1dc", 600, 960); });
+    } else { avviso.prima = false; avviso.nuovo = ""; }
+    etichetta.mesh.visible = !!altra && !!parola && dopo > 2000;
+    if (etichetta.mesh.visible) {
+      if (altra.input.hand) DX.copy(orologio.position); else altra.raggio.getWorldPosition(DX); DX.y += 0.23; DX.addScaledVector(DY.copy(DX).sub(testa).setY(0).normalize(), 0.08); etichetta.mesh.position.lerp(DX, etichetta.mesh.position.distanceTo(DX) > 0.4 ? 1 : 1 - Math.exp(-dt * 14)); etichetta.mesh.lookAt(testa);
+      etichetta.disegna([parola.p, tempo(), !colore, bucato].join(), () => { etichetta.riquadro(0, 0, 544, 180, 44, "#3a2d5c"); etichetta.scritta(parola.p, 272, 62, 62, "#fff1dc", 600, 500); etichetta.scritta(bucato ? "Buco! Tappalo" : !colore ? "Intingi l'indice!" : tempo(), 272, 132, 40, !colore || bucato ? "#ffd23f" : "#cfc3ea", 500, 500); });
+    }
+  }
   const tre = (n) => Math.round(n * 1000) / 1000;
 
   app.onclick = async (e) => {

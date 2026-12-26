@@ -84,8 +84,46 @@ export class Tratto {
 export const mm = (p) => [Math.round(p.x * 1e4), Math.round(p.y * 1e4), Math.round(p.z * 1e4)];
 
 const SU = new THREE.Vector3(0, 1, 0);
+// il colore che si scioglie: lo fa la scheda grafica, spostando in basso i punti dei tratti
+const TEMPO = { value: 0 }, sciolti = new Map();
+function sciolto(c, w) {
+  const k = c + w; if (sciolti.has(k)) return sciolti.get(k);
+  const m = new THREE.MeshLambertMaterial({ color: c, emissive: new THREE.Color(c).multiplyScalar(0.3), transparent: true }), W = { value: w };
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uT = TEMPO; s.uniforms.uW = W;
+    s.vertexShader = "uniform float uT; uniform float uW;\n" + s.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      float onda = 0.5 + 0.25 * sin(position.x * 41.0 + position.z * 17.0) + 0.25 * sin(position.x * 93.0 - position.z * 57.0);
+      transformed -= normal * uW * smoothstep(0.35, 1.0, uT) * 0.9;
+      transformed.y -= uT * uT * (0.12 + 0.55 * onda * onda);
+      transformed.x += sin(position.y * 30.0 + uT * 6.0) * 0.012 * uT;`);
+    s.fragmentShader = "uniform float uT;\n" + s.fragmentShader.replace("#include <opaque_fragment>", "diffuseColor.a *= 1.0 - smoothstep(0.55, 1.0, uT);\n#include <opaque_fragment>");
+  };
+  m.customProgramCacheKey = () => "sciolto"; sciolti.set(k, m); return m;
+}
+const GOCCE = 90;
+const tondo = () => { const c = document.createElement("canvas"); c.width = c.height = 32; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.beginPath(); x.arc(16, 16, 14, 0, 7); x.fill(); return new THREE.CanvasTexture(c); };
+
 export class Disegno {
-  constructor(scena) { this.gruppo = new THREE.Group(); scena.add(this.gruppo); this.tratti = new Map(); this.schegge = []; }
+  constructor(scena) { this.gruppo = new THREE.Group(); scena.add(this.gruppo); this.tratti = new Map(); this.schegge = []; this.colate = []; this.eta = 0;
+    // un granello invisibile tiene pronto l'effetto, così la prima volta non scatta
+    const seme = new THREE.Mesh(new THREE.TetrahedronGeometry(0.0005), sciolto("#ffffff", 0)); seme.position.y = -0.5; seme.frustumCulled = false; scena.add(seme);
+    this.acqua = new THREE.Points(new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(GOCCE * 3), 3)), new THREE.PointsMaterial({ color: "#8fdcff", map: tondo(), depthWrite: false, size: 0.045, transparent: true, opacity: 0.85 }));
+    this.acqua.frustumCulled = false; this.acqua.visible = false; this.gocce = []; scena.add(this.acqua);
+  }
+  // acqua gettata da un punto della stanza: gli schizzi volano sul disegno, che si scioglie in circa un secondo
+  sciogli(da) {
+    this.finisciColata(); const box = this.scatola(new THREE.Box3()), c = this.gruppo.localToWorld(box.getCenter(new THREE.Vector3())), g = box.getSize(new THREE.Vector3());
+    for (const t of this.tratti.values()) { t.aggiorna(); t.mesh.material = sciolto(t.c, t.w); this.colate.push(t); } this.tratti.clear(); this.eta = -0.22; TEMPO.value = 0;
+    this.lancia(da, c, g);
+  }
+  // solo gli schizzi: serve anche per spegnere un incendio senza cancellare
+  lancia(da, c, g) {
+    if (!this.colate.length) this.eta = -0.22;
+    this.gocce = Array.from({ length: GOCCE }, () => { const p = da.clone(), T = 0.22 + Math.random() * 0.2, a = c.clone().add(new THREE.Vector3((Math.random() - 0.5) * g.x, (Math.random() - 0.3) * g.y, (Math.random() - 0.5) * g.x)); return { p, v: a.sub(da).divideScalar(T).add(new THREE.Vector3(0, 2 * T, 0)) }; });
+    this.acqua.visible = true;
+  }
+  spruzza(da) { const box = this.scatola(new THREE.Box3()); if (box.isEmpty()) return; this.lancia(da, this.gruppo.localToWorld(box.getCenter(new THREE.Vector3())), box.getSize(new THREE.Vector3())); }
+  finisciColata() { for (const t of this.colate) { this.gruppo.remove(t.mesh); t.geo.dispose(); } this.colate = []; this.acqua.visible = false; }
   // ogni tratto schizza via dal centro, rotola e cade
   esplodi() {
     const c = this.scatola(new THREE.Box3()).getCenter(new THREE.Vector3());
@@ -104,6 +142,11 @@ export class Disegno {
   gira(centro, a) { const p = this.gruppo.position.clone().sub(centro).applyAxisAngle(SU, a).add(centro); this.poni(p.x, p.y, p.z, this.gruppo.rotation.y + a); }
   aggiorna(dt = 0) {
     for (const t of this.tratti.values()) t.aggiorna();
+    if (this.acqua.visible) {
+      this.eta += dt; TEMPO.value = Math.min(1, Math.max(0, this.eta)); const a = this.acqua.geometry.attributes.position;
+      this.gocce.forEach((d, i) => { d.v.y -= 4 * dt; d.p.addScaledVector(d.v, dt); if (d.p.y < 0.01) { d.p.y = 0.01; d.v.set(0, 0, 0); } a.setXYZ(i, d.p.x, d.p.y, d.p.z); }); a.needsUpdate = true;
+      this.acqua.material.opacity = 0.85 * (1 - Math.min(1, Math.max(0, this.eta))); if (this.eta >= 1.05) this.finisciColata();
+    }
     for (const s of this.schegge) {
       s.eta += dt; s.v.y -= 4 * dt; s.via.addScaledVector(s.v, dt); const k = Math.max(0.001, 1 - (s.eta / 1.4) ** 3);
       s.mesh.scale.setScalar(k); s.mesh.quaternion.setFromAxisAngle(s.asse, s.giri * s.eta); s.mesh.position.copy(s.m).multiplyScalar(-k).applyQuaternion(s.mesh.quaternion).add(s.m).add(s.via);

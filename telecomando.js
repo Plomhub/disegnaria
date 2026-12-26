@@ -1,56 +1,111 @@
-// Il telefono: telecomando della partita.
-import { Filo } from "./rete.js";
+// Il telefono di ogni giocatore: nome e squadra, dispetti, e la pagina con l'ingranaggio per chi organizza.
+import { Filo, leggi, salva } from "./rete.js";
 import { chiediCodice } from "./gioco.js";
 import { COLORI } from "./squadre.js";
+import { DISPETTI, SEZIONI, ICONE, ripulisci } from "./opzioni.js";
 const testo = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const orario = (ms) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 export function avvia(app, codice) {
-  app.className = "tel"; let S = null, visore = false, rete = "cerco", html = "";
+  app.className = "tel"; let S = null, visore = false, gioc = [], rete = "cerco", html = "", pagina = "gioco", bozza = null, salvato = 0;
+  let io = leggi("giocatore") || { id: Math.random().toString(36).slice(2, 10), nome: "", squadra: null }, provv = null;
   const sveglio = () => navigator.wakeLock?.request("screen").catch(() => {});
   sveglio(); document.addEventListener("visibilitychange", () => !document.hidden && sveglio());
-  const filo = new Filo(codice, "tel", { stato: (s) => { rete = s; mostra(); }, messaggio: (m) => { if (m.t === "stato") { S = m.S; visore = m.visore; mostra(); } } });
   const cmd = (c, m) => filo.invia({ t: "cmd", c, ...m });
+  const ciao = () => { salva("giocatore", io); if (io.nome) filo.invia({ t: "ciao", ...io }); };
+  const filo = new Filo(codice, "tel", { stato: (s) => { rete = s; if (s === "collegato") ciao(); mostra(); }, messaggio: (m) => { if (m.t === "stato") { S = m.S; visore = m.visore; gioc = m.gioc || []; mostra(); } } });
 
-  const gruppo = (nome, valori, attuale, unita) => `<div class="opz"><span>${unita}</span><div style="--n:${valori.length}">${valori.map((v) => [].concat(v)).map(([v, s = v]) => `<button data-c="opzioni" data-${nome}="${v}" class="${v === attuale ? "scelto" : ""}">${s}</button>`).join("")}</div></div>`;
-  function mostra() {
-    if (app.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
-    let h;
-    if (rete !== "collegato" || !S) {
-      h = `<section class="vuoto"><h1>${rete === "nontrovato" ? "Non trovo la TV" : "Mi collego alla TV…"}</h1><p>Codice ${testo(codice)}. ${rete === "nontrovato" ? "Controlla che la pagina della TV sia aperta e che il codice sia lo stesso." : "Ci vogliono pochi secondi."}</p><button class="secondo" data-c="_codice">Cambia codice</button></section>`;
-    } else {
-      const a = S.turno % S.n, squadre = S.squadre.slice(0, S.n), sec = Math.ceil(S.resta / 1000), nome = testo(S.squadre[a].nome);
-      const punti = `<div class="punti">${squadre.map((s, i) => `<div class="${i === a && S.fase !== "finale" ? "attiva" : ""}" style="--c:${COLORI[i]}"><span>${testo(s.nome)}</span><p><button data-c="punto" data-i="${i}" data-d="-1" aria-label="Togli un punto">−</button><b>${s.punti}</b><button data-c="punto" data-i="${i}" data-d="1" aria-label="Aggiungi un punto">+</button></p></div>`).join("")}</div>`;
-      if (S.fase === "attesa") h = `<h1>Prepara la partita</h1>${gruppo("n", [2, 3, 4], S.n, "Squadre")}
-        <div class="nomi">${squadre.map((s, i) => `<label style="--c:${COLORI[i]}"><input data-i="${i}" maxlength="16" aria-label="Nome squadra ${i + 1}" value="${testo(s.nome)}"></label>`).join("")}</div>
-        ${gruppo("modo", [[0, "Un disegno"], [1, "Finché c'è tempo"]], S.modo, "In ogni turno")}${gruppo("durata", [60, 90, 120], S.durata, "Secondi per turno")}${gruppo("turni", [2, 3, 5], S.turni, "Turni per squadra")}
-        <p class="nota">${visore ? "Visore collegato." : "Il visore non è ancora collegato."}</p><button class="grande" data-c="inizia" ${visore ? "" : "disabled"}>Inizia</button>`;
-      else {
-        h = punti;
-        if (S.fase === "pronto") h += `<section class="vuoto"><h1>Tocca a ${nome}</h1><p>${visore ? "Passate il visore a chi disegna. Si parte quando preme «Sono pronto»." : "Il visore è scollegato: riaprite la sua pagina."}</p><button class="secondo" data-c="ricentra">Ricentra la finestra nel visore</button></section>`;
-        if (S.fase === "gioco") h += `<div class="stato"><b class="${sec <= 10 && S.iniziato ? "poco" : ""}">${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}</b><span>${!visore ? "Visore scollegato" : S.punti == null ? "Sta scegliendo la parola" : "In palio: " + S.punti}</span></div>
-          <button class="ok" data-c="ok" ${S.punti == null ? "disabled" : ""}>Indovinata</button>
-          <div class="due"><button class="secondo" data-c="passa" ${S.punti == null ? "disabled" : ""}>Passa</button><button class="secondo" data-c="pausa" ${S.iniziato ? "" : "disabled"}>${S.pausa ? "Riprendi" : "Pausa"}</button></div>
-          <div class="giro">Trascina qui per girare il disegno</div><div class="due"><button class="filo" data-c="vista" data-auto="1">Vista automatica</button><button class="filo" data-c="ricentra">Ricentra nel visore</button></div>`;
-        if (S.fase === "esito") h += `<section class="vuoto"><h1>${{ ok: "Indovinata!", passa: "Non indovinata" }[S.motivo] || "Tempo scaduto"}</h1><p>${S.motivo === "tempo" ? "Se l'ultima era giusta al pelo, correggi" : "Se serve, correggi"} i punti con + e −.</p><button class="grande" data-c="avanti">${S.turno + 1 >= S.turni * S.n ? "Risultato finale" : "Prossimo turno"}</button></section>`;
-        if (S.fase === "finale") h += `<section class="vuoto"><h1>Fine partita</h1><button class="grande" data-c="nuova">Nuova partita</button></section>`;
-        else h += `<button class="filo" data-c="_fine">Interrompi la partita</button>`;
-      }
+  const dentro = () => io.nome && io.squadra != null && io.squadra < S.O.n;
+  const nomeSq = (i) => testo(S.squadre[i].nome), squadre = () => S.squadre.slice(0, S.O.n);
+  const classifica = () => `<div class="classifica">${squadre().map((s, i) => `<div style="--c:${COLORI[i]}" class="${i === io.squadra ? "mia" : ""}"><span>${testo(s.nome)}</span><b>${s.punti}</b></div>`).join("")}</div>`;
+
+  function ingresso() {
+    provv ??= { nome: io.nome, squadra: io.squadra != null && io.squadra < S.O.n ? io.squadra : null };
+    return `<section class="entra"><h1>Chi sei?</h1><input data-campo="nome" maxlength="14" placeholder="Il tuo nome" autocomplete="off" aria-label="Il tuo nome" value="${testo(provv.nome)}">
+      <h2>La tua squadra</h2><div class="scegli">${squadre().map((s, i) => `<button data-a="squadra" data-i="${i}" style="--c:${COLORI[i]}" class="${provv.squadra === i ? "scelto" : ""}"><b>${testo(s.nome)}</b><span>${gioc.filter((g) => g.squadra === i && g.id !== io.id).map((g) => testo(g.nome)).join(", ") || "Ancora nessuno"}</span></button>`).join("")}</div>
+      <button class="grande" data-a="entra">Entra</button></section>`;
+  }
+  function testata() {
+    return `<header><button class="chi" data-a="chi" style="--c:${COLORI[io.squadra]}"><b>${testo(io.nome)}</b><span>${nomeSq(io.squadra)}</span></button>
+      ${S.O.dispetti ? `<div class="monete" aria-label="Monete della squadra">${ICONE.moneta}<b>${S.squadre[io.squadra].monete}</b></div>` : ""}<button class="ruota" data-a="opzioni" aria-label="Impostazioni">${ICONE.ingranaggio}</button></header>`;
+  }
+  function motivo(d) {
+    const O = S.O, s = S.squadre[io.squadra];
+    if (S.no?.[d.id]) return S.no[d.id]; if ((S.usati?.[io.squadra] || 0) >= O.massimo) return O.parole === 1 ? "Già usato in questo turno" : "Già usato in questa parola";
+    const manca = O["costo_" + d.id] - s.monete; return manca > 0 ? `${manca === 1 ? "Manca 1 moneta" : `Mancano ${manca} monete`}` : "";
+  }
+  function giocoPagina() {
+    const a = S.turno % S.O.n, tocca = a === io.squadra, sec = Math.ceil(S.resta / 1000); let h = testata();
+    if (S.fase === "attesa") h += `<section class="vuoto"><h1>Siete dentro!</h1><p>Chi organizza apre l'ingranaggio e preme «Inizia».</p></section><div class="scegli rosa">${squadre().map((s, i) => `<div style="--c:${COLORI[i]}"><b>${testo(s.nome)}</b><span>${gioc.filter((g) => g.squadra === i).map((g) => testo(g.nome)).join(", ") || "Ancora nessuno"}</span></div>`).join("")}</div>`;
+    if (S.fase === "pronto") h += classifica() + `<section class="vuoto"><h1>${tocca ? "Tocca a voi!" : `Tocca a ${nomeSq(a)}`}</h1><p>${tocca ? "Uno di voi indossa il visore e preme «Sono pronto»." : S.O.dispetti ? "Preparate i dispetti." : "Guardate la TV."}</p></section>`;
+    if (S.fase === "gioco") {
+      h += `<div class="stato"><b class="${sec <= 10 && S.iniziato ? "poco" : ""}">${orario(S.resta)}</b><span>${!visore ? "Visore scollegato" : S.pausa ? "In pausa" : S.punti == null ? "Sta scegliendo la parola" : `In palio: ${S.punti}`}${S.O.parole > 1 ? `<br>Parola ${Math.min(S.O.parole, S.parole.length + 1)} di ${S.O.parole}` : ""}</span></div>`;
+      if (S.ultimo) h += `<p class="colpo">${ICONE[S.ultimo.id === "furtotutto" ? "furtotutto" : S.ultimo.id]}<span><b>${testo(DISPETTI.find((d) => d.id === S.ultimo.id).nome)}</b> da ${testo(S.ultimo.nome)}, ${nomeSq(S.ultimo.da)}</span></p>`;
+      if (tocca) h += `<section class="vuoto"><h1>Indovinate!</h1><p>Guardate la TV e dite la parola ad alta voce.</p></section><div class="giro">Trascina qui per girare il disegno in TV</div><button class="filo" data-c="vista" data-auto="1">Torna alla vista automatica</button>`;
+      else if (S.O.dispetti) h += `<h2>Fate un dispetto a ${nomeSq(a)}</h2><div class="dispetti">${DISPETTI.filter((d) => S.O["on_" + d.id]).map((d) => { const m = motivo(d); return `<button data-a="dispetto" data-id="${d.id}" ${m ? "disabled" : ""}>${ICONE[d.id]}<span><b>${d.nome}</b><small>${m || d.cosa}</small></span><i>${ICONE.moneta}${S.O["costo_" + d.id]}</i></button>`; }).join("")}</div>`;
+      else h += `<section class="vuoto"><h1>Gioca ${nomeSq(a)}</h1><p>Guardate la TV.</p></section>`;
     }
-    const vivo = S && rete === "collegato" && ["pronto", "gioco", "esito"].includes(S.fase);
-    app.classList.toggle("turno", !!vivo); app.style.setProperty("--c", vivo ? COLORI[S.turno % S.n] : "#ffd23f");
+    if (S.fase === "esito") { const tot = S.parole.reduce((s, p) => s + (p.ok ? p.punti : 0), 0); h += classifica() + `<section class="vuoto"><h1>${nomeSq(a)}: +${tot}</h1><ul>${S.parole.map((p) => `<li class="${p.ok ? "si" : ""}">${testo(p.parola ?? "…")}<b>${p.ok ? "+" + p.punti : "0"}</b></li>`).join("")}</ul></section>`; }
+    if (S.fase === "finale") { const mx = Math.max(...squadre().map((s) => s.punti)), vince = squadre().filter((s) => s.punti === mx); h += classifica() + `<section class="vuoto"><h1>${vince.length > 1 ? "Pareggio!" : `Vince ${testo(vince[0].nome)}!`}</h1></section>`; }
+    return h;
+  }
+  const diversa = () => bozza && (JSON.stringify(ripulisci(bozza.O)) !== JSON.stringify(ripulisci(S.O)) || bozza.nomi.some((n, i) => n !== S.squadre[i].nome));
+  function voce(v) {
+    const x = bozza.O[v.k], fermo = v.fisso && S.fase !== "attesa";
+    if (v.tipo === "scelta") return `<div class="voce larga"><span>${v.nome}${fermo ? " (si cambia a partita ferma)" : ""}</span><div class="tanti" style="--n:${v.valori.length}">${v.valori.map((z) => [].concat(z)).map(([z, s = z]) => `<button data-a="imposta" data-k="${v.k}" data-v="${z}" class="${z === x ? "scelto" : ""}" ${fermo ? "disabled" : ""}>${s}</button>`).join("")}</div></div>`;
+    if (v.tipo === "si") return `<div class="voce"><span>${v.nome}</span><button class="leva ${x ? "su" : ""}" data-a="imposta" data-k="${v.k}" data-v="${x ? 0 : 1}" role="switch" aria-checked="${!!x}" aria-label="${v.nome}"><i></i></button></div>`;
+    return `<div class="voce"><span>${v.nome}</span><div class="conta"><button data-a="passo" data-k="${v.k}" data-d="-1" aria-label="Meno" ${x <= v.min ? "disabled" : ""}>−</button><b>${String(x).replace(".", ",")}${v.unita ? " " + v.unita : ""}</b><button data-a="passo" data-k="${v.k}" data-d="1" aria-label="Più" ${x >= v.max ? "disabled" : ""}>+</button></div></div>`;
+  }
+  function opzioniPagina() {
+    bozza ??= { O: { ...S.O }, nomi: S.squadre.map((s) => s.nome) }; const g = S.fase === "gioco", div = diversa(), a = S.turno % S.O.n;
+    const tasti = S.fase === "attesa" ? `<button class="grande" data-c="inizia" ${visore ? "" : "disabled"}>${visore ? "Inizia la partita" : "Collegate prima il visore"}</button>`
+      : S.fase === "esito" ? `<button class="grande" data-c="avanti">${S.turno + 1 >= S.O.turni * S.O.n ? "Risultato finale" : "Prossimo turno"}</button>`
+      : S.fase === "finale" ? `<button class="grande" data-c="nuova">Nuova partita</button>`
+      : g ? `<div class="due"><button data-c="ok" ${S.punti == null ? "disabled" : ""}>Indovinata</button><button data-c="passa" ${S.punti == null ? "disabled" : ""}>Passa</button></div><div class="due"><button data-c="pausa" ${S.iniziato ? "" : "disabled"}>${S.pausa ? "Riprendi" : "Pausa"}</button><button data-c="ricentra">Ricentra nel visore</button></div>`
+      : `<p class="nota">Tocca a ${nomeSq(a)}: si parte dal visore.</p><button data-c="ricentra">Ricentra la finestra nel visore</button>`;
+    return `<header><button class="indietro" data-a="gioco">‹ Torna al gioco</button></header><h1>Impostazioni</h1><p class="nota">Le tocca solo chi organizza la partita.</p>
+      <section class="gruppo">${tasti}</section>
+      ${S.fase !== "attesa" ? `<section class="gruppo"><h2>Correggi punti e monete</h2>${squadre().map((s, i) => `<div class="voce doppia" style="--c:${COLORI[i]}"><span class="col">${testo(s.nome)}</span><div class="conta"><button data-c="punto" data-i="${i}" data-d="-1" aria-label="Togli un punto">−</button><b>${s.punti}</b><button data-c="punto" data-i="${i}" data-d="1" aria-label="Aggiungi un punto">+</button></div>${S.O.dispetti ? `<div class="conta"><button data-c="moneta" data-i="${i}" data-d="-1" aria-label="Togli una moneta">−</button><b class="m">${ICONE.moneta}${s.monete}</b><button data-c="moneta" data-i="${i}" data-d="1" aria-label="Aggiungi una moneta">+</button></div>` : ""}</div>`).join("")}</section>` : ""}
+      <section class="gruppo"><h2>Nomi delle squadre</h2><div class="nomi">${bozza.nomi.slice(0, bozza.O.n).map((n, i) => `<input data-campo="squadra" data-i="${i}" maxlength="16" style="--c:${COLORI[i]}" aria-label="Nome squadra ${i + 1}" value="${testo(n)}">`).join("")}</div></section>
+      ${SEZIONI.map((s) => `<section class="gruppo ${s.dispetti ? "singoli" : ""}"><h2>${s.titolo}</h2>${s.voci.filter((v) => !s.dispetti || v.tipo === "si" || bozza.O["on_" + v.k.split("_")[1]]).map((v) => voce(v.k === "durata" && !bozza.O.parole ? { ...v, nome: "Secondi per turno" } : v)).join("")}</section>`).join("")}
+      <section class="gruppo"><button data-a="base">Rimetti i valori di partenza</button>${S.fase !== "attesa" ? `<button class="rischio" data-a="fine">Interrompi la partita</button>` : ""}<button class="filo" data-a="codice">Cambia codice della TV</button></section>
+      <div class="salva ${div ? "su" : ""}">${div ? `<button data-a="scarta">Annulla</button><button class="grande" data-a="salva">Salva modifiche</button>` : Date.now() - salvato < 2500 ? "<p>Modifiche salvate</p>" : ""}</div>`;
+  }
+  function mostra(forza) {
+    const att = document.activeElement; if (!forza && att?.tagName === "INPUT" && app.contains(att)) return;
+    let h;
+    if (rete !== "collegato" || !S) h = `<section class="vuoto"><h1>${rete === "nontrovato" ? "Non trovo la TV" : "Mi collego alla TV…"}</h1><p>Codice ${testo(codice)}. ${rete === "nontrovato" ? "Controlla che la pagina della TV sia aperta e che il codice sia lo stesso." : "Ci vogliono pochi secondi."}</p><button data-a="codice">Cambia codice</button></section>`;
+    else h = !dentro() || provv ? ingresso() : pagina === "opzioni" ? opzioniPagina() : giocoPagina();
+    const vivo = S && rete === "collegato" && dentro() && !provv && pagina === "gioco" && ["pronto", "gioco", "esito"].includes(S.fase);
+    app.classList.toggle("turno", !!vivo); app.style.setProperty("--c", vivo ? COLORI[S.turno % S.O.n] : "#ffd23f");
     if (h === html) return;
-    // durante il trascinamento non ricostruire la pagina
-    if (tocco && S?.fase === "gioco") { const b = app.querySelector(".stato b"); if (b) b.textContent = /<b class="[^"]*">([^<]+)<\/b><span>/.exec(h.split('class="stato"')[1] || "")?.[1] ?? b.textContent; return; }
+    if (tocco && S?.fase === "gioco") { const b = app.querySelector(".stato b"); if (b) b.textContent = orario(S.resta); return; } // durante il trascinamento non si ricostruisce la pagina
     app.innerHTML = html = h;
   }
-  app.onclick = (e) => {
-    const b = e.target.closest("button[data-c]"); if (!b) return; const { c, ...d } = b.dataset;
-    if (c === "_codice") { filo.chiudi(); app.onclick = null; return chiediCodice("tel"); }
-    if (c === "_fine") { if (confirm("Interrompere la partita e azzerare i punti?")) cmd("nuova"); return; }
-    navigator.vibrate?.(25);
-    cmd(c, Object.fromEntries(Object.entries(d).map(([k, v]) => [k, +v])));
+  const azioni = {
+    codice: () => { filo.chiudi(); app.onclick = null; chiediCodice("tel"); return true; },
+    chi: () => { provv = { nome: io.nome, squadra: io.squadra }; },
+    squadra: (d) => { provv.squadra = +d.i; },
+    entra: () => {
+      const n = provv.nome.trim().slice(0, 14); if (!n) { app.querySelector("input")?.focus(); return true; } if (provv.squadra == null) { app.querySelector(".scegli")?.classList.add("manca"); return true; }
+      io = { ...io, nome: n, squadra: provv.squadra }; provv = null; ciao(); scrollTo(0, 0);
+    },
+    dispetto: (d) => { navigator.vibrate?.(40); cmd("dispetto", { id: d.id }); return true; },
+    opzioni: () => { pagina = "opzioni"; bozza = null; scrollTo(0, 0); }, gioco: () => { if (diversa() && !confirm("Ci sono modifiche non salvate. Uscire senza salvare?")) return true; pagina = "gioco"; bozza = null; scrollTo(0, 0); },
+    imposta: (d) => { bozza.O[d.k] = +d.v; },
+    passo: (d) => { const v = SEZIONI.flatMap((s) => s.voci).find((x) => x.k === d.k), x = bozza.O[d.k]; let y = x + v.passo * d.d; if (v.passo === 1 && x % 1) y = d.d > 0 ? Math.ceil(x) : Math.floor(x); bozza.O[d.k] = Math.min(v.max, Math.max(v.min, y)); },
+    base: () => { bozza.O = { ...ripulisci({}), n: S.fase === "attesa" ? 2 : S.O.n }; }, scarta: () => { bozza = null; },
+    salva: () => { cmd("salva", { O: ripulisci(bozza.O), nomi: bozza.nomi }); salvato = Date.now(); S.O = { ...ripulisci(bozza.O), n: S.fase === "attesa" ? bozza.O.n : S.O.n }; bozza.nomi.forEach((n, i) => { S.squadre[i].nome = n; }); bozza = null; setTimeout(() => mostra(), 2600); },
+    fine: () => { if (confirm("Interrompere la partita e azzerare punti e monete?")) cmd("nuova"); return true; }
   };
-  app.addEventListener("change", (e) => { if (e.target.tagName === "INPUT") { cmd("opzioni", { i: +e.target.dataset.i, nome: e.target.value }); } });
+  app.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return; const { a, c, ...d } = b.dataset;
+    if (document.activeElement?.tagName === "INPUT") document.activeElement.blur();
+    if (a) { if (!azioni[a](d)) mostra(true); return; }
+    if (c) { navigator.vibrate?.(25); cmd(c, Object.fromEntries(Object.entries(d).map(([k, v]) => [k, +v]))); }
+  };
+  app.oninput = (e) => { const t = e.target; if (t.dataset.campo === "nome") provv.nome = t.value; else if (t.dataset.campo === "squadra") bozza.nomi[+t.dataset.i] = t.value; };
+  app.addEventListener("focusout", () => setTimeout(() => mostra(), 60));
   app.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") e.target.blur(); });
   let tocco = null, ultimo = 0;
   app.addEventListener("pointerdown", (e) => { if (e.target.closest(".giro")) { tocco = { x: e.clientX, y: e.clientY }; e.target.setPointerCapture(e.pointerId); } });
