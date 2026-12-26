@@ -94,3 +94,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--giallo); ou
 #bagliore { position: absolute; inset: 0; background: #fff6c8; opacity: 0; pointer-events: none; } #bagliore.vai { animation: bagliore .7s ease-out; } @keyframes bagliore { 0% { opacity: 0; } 15% { opacity: .55; } 100% { opacity: 0; } }
 .rose { display: grid; grid-template-columns: 1fr 1fr; gap: 1.4vh; margin-top: 3.4vh; } .rose div { border-left: 1vh solid var(--c); background: var(--piano); border-radius: 1.6vh; padding: 1vh 2vh; font-size: 2.6vh; line-height: 1.25; } .rose b { color: var(--c); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { #lampo.vai { animation-timing-function: step-end; } }
+
+.prove small { display: block; font-size: .8rem; font-weight: 500; opacity: .85; margin-top: 2px; }
+.tel .vecchia { background: #ffd23f; color: #1f1733; font-weight: 600; border-radius: 18px; padding: 12px 16px; margin: 0 0 12px; }
+.tv .vecchia { position: absolute; left: 50%; bottom: 12vh; transform: translateX(-50%); background: #ffd23f; color: #1f1733; font-weight: 600; font-size: 2.6vh; border-radius: 3vh; padding: 1.2vh 3vh; white-space: nowrap; z-index: 5; }

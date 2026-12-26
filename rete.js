@@ -1,4 +1,5 @@
 // Collegamento diretto (WebRTC) tra TV, visore e telefoni.
+import { VERSIONE } from "./opzioni.js";
 const PREFISSO = "disegnaria3d-";
 const q = new URLSearchParams(location.search).get("server"); // solo per prove in locale
 const OPZ = q ? { host: q.split(":")[0], port: +q.split(":")[1], path: "/", secure: false, config: { iceServers: [] } } : {};
@@ -65,7 +66,7 @@ export class Filo {
     const peer = this.peer = new Peer(OPZ);
     peer.on("open", () => {
       if (!vale()) return;
-      const c = this.linea = peer.connect(PREFISSO + this.codice, { reliable: true, serialization: "json", metadata: { ruolo: this.ruolo } });
+      const c = this.linea = peer.connect(PREFISSO + this.codice, { reliable: true, serialization: "json", metadata: { ruolo: this.ruolo, ver: VERSIONE } });
       c.on("open", () => { if (!vale()) return; this.aperto = true; this.visto = Date.now(); this.avvisa("collegato"); });
       c.on("data", (m) => { if (!vale()) return; this.visto = Date.now(); if (m.t !== "pong") this.messaggio(m); });
       c.on("close", () => vale() && this.riprova("perso"));

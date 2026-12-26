@@ -4,7 +4,7 @@ import qrcode from "./qrcode.js";
 import { Centro, leggi, salva } from "./rete.js";
 import { Disegno, stanza } from "./tratti.js";
 import { COLORI, NOMI } from "./squadre.js";
-import { DISPETTI, ICONE, batticuore, ripulisci } from "./opzioni.js";
+import { VERSIONE, DISPETTI, ICONE, batticuore, ripulisci } from "./opzioni.js";
 import { Effetti, pew, tuono, thwip, passetti } from "./effetti.js";
 
 const testo = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -76,12 +76,12 @@ export function avvia(app) {
     if (S.fase !== "gioco" || S.punti == null || !S.iniziato) return "Aspettate la parola"; if (S.pausa) return "Partita in pausa";
     const manca = Math.ceil(S.O.attesa - S.trascorso / 1000); if (manca > 0 && !prova) return `Tra ${manca} second${manca === 1 ? "o" : "i"}`;
     if (S.attivi[id]) return "È già in corso"; if (id === "fulmine" && S.fulmine) return "Ha già colpito";
-    if (["furto", "furtotutto", "colore"].includes(id) && TUTTI - S.rubati.length <= 1) return "È rimasto un solo colore";
+    if (["furto", "furtotutto", "colore"].includes(id) && TUTTI - S.rubati.length <= 1) return "È rimasto solo il bianco";
     if ((id === "incendio" || id === "fuga") && !disegno.tratti.size) return "Il disegno non è ancora iniziato"; if ((id === "incendio" && S.attivi.fuga) || (id === "fuga" && S.attivi.incendio)) return "Uno alla volta: aspettate"; return "";
   }
   function stato() {
     if (uscita) uscita.gain.value = S.O.volume / 5; S.no = Object.fromEntries(DISPETTI.map((d) => [d.id, impedimento(d.id)])); S.noProva = Object.fromEntries(DISPETTI.map((d) => [d.id, impedimento(d.id, true)]));
-    centro.invia({ t: "stato", S, visore: centro.quanti("visore") > 0, gioc: presenti() }); salva("partita3", { S, quando: Date.now() }); disegnaSopra();
+    centro.invia({ t: "stato", ver: VERSIONE, S, visore: centro.quanti("visore") > 0, gioc: presenti() }); salva("partita3", { S, quando: Date.now() }); disegnaSopra();
   }
   function lanciaDispetto(id, chi, prova) { // prova: dall'ingranaggio, gratis e senza limiti
     const g = giocatori[chi], d = DISPETTI.find((x) => x.id === id); if (!g || !d || g.squadra >= S.O.n || impedimento(id, prova)) return; const s = S.squadre[g.squadra];
@@ -91,8 +91,8 @@ export function avvia(app) {
     }
      S.ultimo = { id, nome: g.nome, da: g.squadra };
     const liberi = [...Array(TUTTI).keys()].filter((i) => !S.rubati.includes(i)).sort(() => Math.random() - 0.5);
-    if (id === "furto") S.rubati.push(...liberi.slice(0, Math.min(3, liberi.length - 1)));
-    else if (id === "furtotutto") S.rubati.push(...liberi.slice(1));
+    if (id === "furto") S.rubati.push(...liberi.filter((i) => i).slice(0, Math.floor(liberi.length / 2))); // il bianco non si ruba mai
+    else if (id === "furtotutto") S.rubati = [...Array(TUTTI).keys()].slice(1);
     else if (id === "fulmine") { S.fulmine = true; S.rubati = [...Array(TUTTI).keys()].slice(1); delete S.attivi.colore; if (avatar.dati) effetti.colpisci(v3.fromArray(avatar.dati.p).clone().add(new THREE.Vector3(0, -0.35, 0))); rilancia(bagliore); }
     else S.attivi[id] = id === "colore" ? S.O.dura_colore * 1000 : 30000; // gli altri li chiude il visore; 30 secondi è solo una sicurezza
     colpi[id](); colpo.style.setProperty("--c", COLORI[g.squadra]); colpo.innerHTML = `${ICONE[id]}<div><b>${d.nome}</b><span>${testo(g.nome)}, ${testo(s.nome)}</span></div>`; rilancia(colpo);
@@ -184,7 +184,7 @@ export function avvia(app) {
     const punti = inGioco().map((s, i) => `<div class="squadra ${S.fase !== "finale" && i === a ? "attiva" : ""}" style="--c:${COLORI[i]}"><span>${testo(s.nome)}</span><div class="riga"><b>${s.punti}</b>${S.O.dispetti ? `<i class="mon">${ICONE.moneta}${s.monete}</i>` : ""}</div></div>`), gioc = presenti();
     let h = ""; const qr = qrcode(0, "M"); qr.addData(location.href.split("#")[0] + "#tel=" + centro.codice); qr.make();
     if (S.fase === "attesa") {
-      h = `<section class="ingresso"><div class="passi"><h1>Disegnaria</h1>
+      h = `<section class="ingresso"><div class="passi"><h1>Pictionaia</h1>
         <ol><li class="${t ? "fatto" : ""}"><b>${gioc.length ? `${gioc.length} ${gioc.length === 1 ? "giocatore dentro" : "giocatori dentro"}` : "Inquadrate il QR, tutti"}</b><span>Ognuno mette il suo nome e sceglie la squadra.</span></li>
         <li class="${v ? "fatto" : ""}"><b>${v ? "Visore collegato" : "Nel browser del visore apri"}</b><span>${v ? "Premi «Entra in VR» e indossalo." : `<i>${testo((location.host + location.pathname).replace(/index\.html$/, "").replace(/\/$/, ""))}</i> e inserisci il codice.`}</span></li>
         <li><b>L'organizzatore preme «Inizia» dall'ingranaggio</b><span>${S.O.turni} ${S.O.turni === 1 ? "turno" : "turni"} per squadra, ${S.O.parole ? `${S.O.parole} ${S.O.parole === 1 ? "parola" : "parole"} da ${S.O.durata} secondi` : `${S.O.durata} secondi a turno`}.</span></li></ol>
@@ -212,6 +212,8 @@ export function avvia(app) {
     }
     // a partita iniziata il codice resta nell'angolo; se non c'è nessun telefono torna anche il QR
     if (S.fase !== "attesa" && centro.pronto) h += t ? `<div class="angolo">Codice <b>${centro.codice}</b></div>` : `<div class="angolo senza"><div class="qr">${qr.createSvgTag({ cellSize: 8, margin: 16, scalable: true })}</div><div>Nessun telefono.<br>Inquadrate il QR<br>per riprendere.<br>Codice <b>${centro.codice}</b></div></div>`;
+    const vecchi = [...new Set([...centro.linee].filter((c) => c.metadata?.ver !== VERSIONE).map((c) => c.ruolo === "visore") )].map((x) => x ? "nel visore" : "sui telefoni").join(" e ");
+    if (vecchi) h += `<div class="vecchia">Pagina vecchia ${vecchi}: ricaricatela</div>`;
     if (h !== ultimoHtml) sopra.innerHTML = ultimoHtml = h;
     app.dataset.fase = S.fase; const vivo = ["pronto", "gioco", "esito"].includes(S.fase);
     app.style.setProperty("--c", vivo ? COLORI[a] : "#ffd23f"); tingi?.(vivo ? COLORI[a] : null); if (vivo) mat?.color.set("#d9cff2").lerp(new THREE.Color(COLORI[a]), 0.6);

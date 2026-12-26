@@ -1,44 +1,69 @@
-// I tratti disegnati nell'aria: tubi 3D ricostruiti dai punti. Usato sia dal visore sia dalla TV.
+// I tratti disegnati nell'aria: pennellate 3D ricostruite dai punti. Usato sia dal visore sia dalla TV.
 import * as THREE from "./three.min.js";
 
-const CAL = 4, PASSO = 0.005, MAX_TAGLI = 5;
+const CAL = 5, PASSO = 0.005, MAX_TAGLI = 5;
 export const MAX_PUNTI = 300;
 const materiali = new Map();
+// le setole: striature lungo il tratto, calcolate dalla scheda grafica. Nel "colore" dei vertici viaggiano la posizione attorno al tratto e la distanza dall'inizio
+const setoloso = (s) => {
+  s.fragmentShader = `float hS(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float setola(float a, float x, float n){ a *= n; float i = floor(a), f = fract(a), j = floor(x), g = fract(x); f = f * f * (3.0 - 2.0 * f); g = g * g * (3.0 - 2.0 * g); float i1 = mod(i + 1.0, n); i = mod(i, n);
+      return mix(mix(hS(vec2(i, j)), hS(vec2(i1, j)), f), mix(hS(vec2(i, j + 1.0)), hS(vec2(i1, j + 1.0)), f), g); }
+    ` + s.fragmentShader.replace("#include <color_fragment>", `float giroS = atan(vColor.y, vColor.x) / 6.2831853 + 0.5, finezza = length(vec2(length(dFdx(vColor.xy)), length(dFdy(vColor.xy)))) / 6.2831853;
+      float grosse = setola(giroS, vColor.z * 9.0, 15.0) - 0.5, fini = setola(giroS, vColor.z * 16.0 + 7.0, 37.0) - 0.5;
+      float tonoS = 0.95 + 0.62 * grosse * (1.0 - smoothstep(0.25, 0.7, finezza * 15.0)) + 0.5 * fini * (1.0 - smoothstep(0.25, 0.7, finezza * 37.0)); diffuseColor.rgb *= tonoS;`)
+    .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= tonoS;");
+};
 const materiale = (c) => {
-  if (!materiali.has(c)) materiali.set(c, new THREE.MeshLambertMaterial({ color: c, emissive: new THREE.Color(c).multiplyScalar(0.3) }));
+  if (!materiali.has(c)) { const m = new THREE.MeshLambertMaterial({ color: c, emissive: new THREE.Color(c).multiplyScalar(0.36), vertexColors: true }); m.onBeforeCompile = setoloso; m.customProgramCacheKey = () => "setole"; materiali.set(c, m); }
   return materiali.get(c);
 };
 const T = new THREE.Vector3(), N = new THREE.Vector3(), B = new THREE.Vector3(), P = new THREE.Vector3(), Q = new THREE.Vector3(), D = new THREE.Vector3(), V = new THREE.Vector3();
-
 const X = new THREE.Vector3();
+// valori casuali ma sempre uguali, così visore e TV disegnano le stesse setole
+const caso = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+const onda = (n, x) => { const i = Math.floor(x), f = x - i, k = f * f * (3 - 2 * f); return caso(n * 31 + i) * (1 - k) + caso(n * 31 + i + 1) * k; };
+const dolce = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
 export class Tratto {
   constructor({ id, g, c, w }) {
-    Object.assign(this, { id, g, c, w, punti: [], sporco: false, lati: w > 0.012 ? 12 : 8, posti: 0 });
+    Object.assign(this, { id, g, c, w, punti: [], sporco: false, lati: w > 0.012 ? 18 : w > 0.006 ? 14 : 8, posti: 0 });
+    this.morbidi = []; this.arco = [0]; this.ritmo = [0]; // punti ammorbiditi, distanza dall'inizio, velocità della mano
+    this.segue = this.prosegue = false; // continua un tratto precedente, è continuato da uno successivo: lì niente punta
     // i pezzi di curva già definitivi non vengono più ricalcolati
-    this.fermo = { i: 0, k: 0, n: new THREE.Vector3() };
+    this.fermo = { i: 0, k: 0, n: new THREE.Vector3() }; this.rilievo = new Float32Array(this.lati);
     this.geo = new THREE.BufferGeometry(); this.allarga(160);
     this.mesh = new THREE.Mesh(this.geo, materiale(c)); this.mesh.frustumCulled = false;
   }
   allarga(anelli) {
-    const L = this.lati, pos = new Float32Array(anelli * L * 3), nor = new Float32Array(anelli * L * 3), ind = new Uint16Array((anelli - 1) * L * 6);
-    if (this.posti) { pos.set(this.pos); nor.set(this.nor); this.geo.dispose(); }
+    const L = this.lati, pos = new Float32Array(anelli * L * 3), nor = new Float32Array(anelli * L * 3), col = new Float32Array(anelli * L * 3), ind = new Uint16Array((anelli - 1) * L * 6);
+    if (this.posti) { pos.set(this.pos); nor.set(this.nor); col.set(this.col); this.geo.dispose(); }
     for (let a = 0, k = 0; a < anelli - 1; a++) for (let l = 0; l < L; l++) {
       const p = a * L + l, s = a * L + (l + 1) % L;
       ind[k++] = p; ind[k++] = s; ind[k++] = p + L; ind[k++] = s; ind[k++] = s + L; ind[k++] = p + L;
     }
-    this.pos = pos; this.nor = nor; this.posti = anelli;
-    this.geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); this.geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); this.geo.setIndex(new THREE.BufferAttribute(ind, 1));
+    this.pos = pos; this.nor = nor; this.col = col; this.posti = anelli;
+    this.geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); this.geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); this.geo.setAttribute("color", new THREE.BufferAttribute(col, 3)); this.geo.setIndex(new THREE.BufferAttribute(ind, 1));
   }
   aggiungi(x, y, z) { if (this.punti.length < MAX_PUNTI) { this.punti.push(new THREE.Vector3(x, y, z)); this.sporco = true; } }
-  anello(k, centro, raggio, avanti, spinta) {
+  // grossezza del pennello a distanza s dall'inizio: parte e finisce sottile, si assottiglia quando la mano corre
+  grossezza(s, ritmo) {
+    const w = this.w, tot = this.lungo, corto = Math.min(1, tot / (w * 5)), da = this.segue ? 1 : dolce(s / Math.min(w * 4, tot * 0.5 + 1e-6)), a = this.prosegue ? 1 : Math.min(1, (tot - s) / Math.min(this.coda, tot * 0.5 + 1e-6));
+    return w * (1 - corto * 0.5 * (1 - da)) * (1 - corto * 0.8 * (1 - Math.sqrt(Math.max(0, a)))) * (1.14 - 0.42 * dolce((ritmo - 0.006) / 0.028));
+  }
+  anello(k, centro, raggio, avanti, spinta, s) {
     // spinta: quanto la normale guarda lungo il tratto (serve per le punte tonde)
-    const L = this.lati, largo = Math.sqrt(Math.max(0, 1 - spinta * spinta)); P.copy(centro).addScaledVector(T, avanti);
+    const L = this.lati, R = this.rilievo, largo = Math.sqrt(Math.max(0, 1 - spinta * spinta)); P.copy(centro).addScaledVector(T, avanti);
+    const fine = this.prosegue ? 0 : dolce(1 - (this.lungo - s) / this.coda) * Math.min(1, this.lungo / (this.w * 8)), forza = L < 10 ? 0.12 : 0.2;
+    for (let l = 0; l < L; l++) R[l] = 1 - forza * (0.65 * caso(l + 3) + 0.35 * onda(l, s * 14)) - fine * 0.22 * caso(l + 40);
     for (let l = 0; l < L; l++) {
-      const a = l / L * Math.PI * 2, i = (k * L + l) * 3;
-      D.copy(N).multiplyScalar(Math.cos(a)).addScaledVector(B, Math.sin(a));
-      this.pos[i] = P.x + D.x * raggio; this.pos[i + 1] = P.y + D.y * raggio; this.pos[i + 2] = P.z + D.z * raggio;
+      const a = l / L * Math.PI * 2, i = (k * L + l) * 3, ca = Math.cos(a), sa = Math.sin(a), r = raggio * R[l], piega = -(R[(l + 1) % L] - R[(l + L - 1) % L]) * L / (4 * Math.PI) * 0.8;
+      const sfrangia = fine * this.w * 1.6 * (caso(l + 80) - 0.35); // in fondo le setole non finiscono tutte insieme
+      D.copy(N).multiplyScalar(ca).addScaledVector(B, sa);
+      this.pos[i] = P.x + D.x * r + T.x * sfrangia; this.pos[i + 1] = P.y + D.y * r + T.y * sfrangia; this.pos[i + 2] = P.z + D.z * r + T.z * sfrangia;
+      D.addScaledVector(N, -sa * piega).addScaledVector(B, ca * piega).normalize();
       this.nor[i] = D.x * largo + T.x * spinta; this.nor[i + 1] = D.y * largo + T.y * spinta; this.nor[i + 2] = D.z * largo + T.z * spinta;
+      this.col[i] = ca; this.col[i + 1] = sa; this.col[i + 2] = s;
     }
   }
   // gira la sezione del tubo quel tanto che basta per seguire la direzione T
@@ -49,34 +74,50 @@ export class Tratto {
   }
   // direzione della curva nel punto i; tiene conto delle distanze irregolari tra i punti, altrimenti si formano gradini
   tangente(i, v) {
-    const p = this.punti, n = p.length; if (n < 2) return v.set(0, 0, 1);
+    const p = this.morbidi, n = this.punti.length; if (n < 2) return v.set(0, 0, 1);
     if (!i || i === n - 1) return v.copy(p[i ? i : 1]).sub(p[i ? i - 1 : 0]).normalize();
     const h1 = p[i].distanceTo(p[i - 1]) || 1e-6, h2 = p[i + 1].distanceTo(p[i]) || 1e-6, a = h2 / h1 / (h1 + h2), b = h1 / h2 / (h1 + h2);
     return v.copy(p[i]).multiplyScalar(a - b).addScaledVector(p[i - 1], -a).addScaledVector(p[i + 1], b);
   }
+  // media pesata con i vicini: toglie il tremolio della mano. Le due estremità restano dove sono
+  ammorbidisci(da) {
+    const p = this.punti, q = this.morbidi, n = p.length;
+    for (let i = da; i < n; i++) {
+      const v = q[i] ??= new THREE.Vector3(), m = Math.min(i, n - 1 - i, 2);
+      if (!m) v.copy(p[i]); else if (m === 1) v.copy(p[i]).multiplyScalar(0.5).addScaledVector(p[i - 1], 0.25).addScaledVector(p[i + 1], 0.25);
+      else v.copy(p[i]).multiplyScalar(0.375).addScaledVector(p[i - 1], 0.25).addScaledVector(p[i + 1], 0.25).addScaledVector(p[i - 2], 0.0625).addScaledVector(p[i + 2], 0.0625);
+      if (i) { const h = v.distanceTo(q[i - 1]); this.arco[i] = this.arco[i - 1] + h; this.ritmo[i] = i === 1 && !this.segue ? h : this.ritmo[i - 1] * 0.82 + h * 0.18; }
+    }
+    this.lungo = this.arco[n - 1];
+  }
   aggiorna() {
     if (!this.sporco) return; this.sporco = false;
-    const p = this.punti, n = p.length, r = this.w, F = this.fermo; if (!n) return;
+    const n = this.punti.length, F = this.fermo; if (!n) return; this.coda = this.w * 8;
+    this.ammorbidisci(F.i ? F.i + 1 : 0); const p = this.morbidi, A = this.arco, H = this.ritmo;
     let k = F.k; const daAnello = k; N.copy(F.n);
     const serve = k + (n - F.i) * MAX_TAGLI + CAL * 2; if (serve > this.posti) this.allarga(Math.max(serve, Math.min(this.posti * 2, MAX_PUNTI * MAX_TAGLI + CAL * 2)));
     const direzione = (i) => { this.tangente(i, T); if (T.lengthSq() < 1e-12) T.set(0, 0, 1); T.normalize(); this.orienta(); };
-    if (!k) { direzione(0); for (let c = 0; c < CAL; c++) { const a = c / (CAL - 1) * Math.PI / 2; this.anello(k++, p[0], r * Math.sin(a), -r * Math.cos(a), -Math.cos(a)); } }
+    if (!k) { direzione(0); const r = this.grossezza(0, H[0]); for (let c = 0; c < CAL; c++) { const a = c / (CAL - 1) * Math.PI / 2; this.anello(k++, p[0], r * Math.sin(a), -r * Math.cos(a), -Math.cos(a), 0); } }
+    else direzione(F.i);
     for (let i = F.i; i < n - 1; i++) {
-      // curva di Hermite tra due punti: passa dai punti disegnati, senza spigoli
+      // curva di Hermite tra due punti, senza spigoli
       const da = p[i], a = p[i + 1], h = da.distanceTo(a), tagli = Math.min(MAX_TAGLI, Math.max(1, Math.ceil(h / PASSO))), m0 = this.tangente(i, Q).multiplyScalar(h), m1 = this.tangente(i + 1, V).multiplyScalar(h);
       for (let s = 1; s <= tagli; s++) {
         const t = s / tagli, t2 = t * t, t3 = t2 * t;
         X.copy(da).multiplyScalar(2 * t3 - 3 * t2 + 1).addScaledVector(m0, t3 - 2 * t2 + t).addScaledVector(a, 3 * t2 - 2 * t3).addScaledVector(m1, t3 - t2);
         const vx = T.x, vy = T.y, vz = T.z;
         T.copy(da).multiplyScalar(6 * t2 - 6 * t).addScaledVector(m0, 3 * t2 - 4 * t + 1).addScaledVector(a, 6 * t - 6 * t2).addScaledVector(m1, 3 * t2 - 2 * t);
-        if (T.lengthSq() < 1e-12) T.set(vx, vy, vz); T.normalize(); this.orienta(); this.anello(k++, X, r, 0, 0);
+        if (T.lengthSq() < 1e-12) T.set(vx, vy, vz); T.normalize(); this.orienta(); const q = A[i] + h * t; this.anello(k++, X, this.grossezza(q, H[i] + (H[i + 1] - H[i]) * t), 0, 0, q);
       }
-      if (i + 2 < n) { F.i = i + 1; F.k = k; F.n.copy(N); }
+      // definitivo solo se né i punti vicini né la punta finale possono più cambiarlo
+      if (F.i === i && i + 4 < n && this.lungo - A[i + 1] > this.w * 9) { F.i = i + 1; F.k = k; F.n.copy(N); }
     }
-    for (let c = CAL - 1; c >= 0; c--) { const a = c / (CAL - 1) * Math.PI / 2; this.anello(k++, p[n - 1], r * Math.sin(a), r * Math.cos(a), Math.cos(a)); }
+    const r = this.grossezza(this.lungo, H[n - 1]); for (let c = CAL - 1; c >= 0; c--) { const a = c / (CAL - 1) * Math.PI / 2; this.anello(k++, p[n - 1], r * Math.sin(a), r * Math.cos(a), Math.cos(a), this.lungo); }
     this.geo.setDrawRange(0, (k - 1) * this.lati * 6);
-    for (const x of [this.geo.attributes.position, this.geo.attributes.normal]) { x.addUpdateRange(daAnello * this.lati * 3, (k - daAnello) * this.lati * 3); x.needsUpdate = true; }
+    for (const x of [this.geo.attributes.position, this.geo.attributes.normal, this.geo.attributes.color]) { x.addUpdateRange(daAnello * this.lati * 3, (k - daAnello) * this.lati * 3); x.needsUpdate = true; }
   }
+  // t prosegue questo tratto (cambio di colore o tratto molto lungo): nel punto di unione niente punte sottili
+  unisci(t) { if (!this.punti.length || !t.punti.length || this.punti.at(-1).distanceToSquared(t.punti[0]) > 1e-7) return; this.aggiorna(); this.prosegue = t.segue = true; t.ritmo[0] = this.ritmo[this.punti.length - 1]; this.sporco = t.sporco = true; }
   vicino(v, dist) { const d = (dist + this.w) ** 2; return this.punti.some((p) => p.distanceToSquared(v) < d); }
   dati() { return { t: "s", id: this.id, g: this.g, c: this.c, w: this.w, p: this.punti.flatMap((p) => mm(p)) }; }
 }
@@ -134,6 +175,7 @@ export class Disegno {
     this.tratti.clear();
   }
   metti(t) { this.togli(t.id); this.tratti.set(t.id, t); this.gruppo.add(t.mesh); return t; }
+  lega(t) { let u = null; for (const x of this.tratti.values()) if (x !== t && x.g === t.g) u = x; u?.unisci(t); } // se è la continuazione di un altro tratto, li salda
   togli(id) { const t = this.tratti.get(id); if (!t) return; this.gruppo.remove(t.mesh); t.geo.dispose(); this.tratti.delete(id); return t; }
   vuota() { for (const id of [...this.tratti.keys()]) this.togli(id); this.poni(0, 0, 0, 0); }
   // i tratti restano nelle loro coordinate: per girare il disegno si gira il gruppo che li contiene
@@ -159,7 +201,7 @@ export class Disegno {
     else if (m.t === "u") this.togli(m.id);
     else {
       const t = m.t === "s" ? this.metti(new Tratto(m)) : this.tratti.get(m.id);
-      if (t) for (let i = 0; i + 2 < m.p.length; i += 3) t.aggiungi(m.p[i] / 1e4, m.p[i + 1] / 1e4, m.p[i + 2] / 1e4);
+      if (t) for (let i = 0; i + 2 < m.p.length; i += 3) t.aggiungi(m.p[i] / 1e4, m.p[i + 1] / 1e4, m.p[i + 2] / 1e4); if (t && m.t === "s") this.lega(t);
     }
   }
   scatola(box) { box.makeEmpty(); for (const t of this.tratti.values()) for (const p of t.punti) box.expandByPoint(p); return box; }

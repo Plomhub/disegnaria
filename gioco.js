@@ -28,7 +28,7 @@ export function chiediCodice(ruolo, errore = "") {
 
 function inizio() {
   app.className = "centro";
-  app.innerHTML = `<section class="scelta"><h1>Disegnaria</h1><p>Disegna nell'aria, gli altri indovinano.</p>
+  app.innerHTML = `<section class="scelta"><h1>Pictionaia</h1><p>Disegna nell'aria, gli altri indovinano.</p>
     <button class="grande" data-r="tv">Questa è la TV</button>
     <button class="secondo" data-r="tel">Questo è un telefono</button>
     <button class="secondo" data-r="visore">Questo è il visore</button></section>`;

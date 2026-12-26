@@ -1,12 +1,14 @@
 // Dispetti e impostazioni: valori di partenza, limiti e testi. Usato da TV, telefoni e visore.
+// va tenuta uguale al numero ?v= in index.html: serve ad accorgersi se un dispositivo ha ancora la pagina vecchia
+export const VERSIONE = 12;
 export const DISPETTI = [
   { id: "colore", nome: "Colore impazzito", cosa: "Il colore cambia da solo", costo: 1, durata: 10 },
   { id: "buco", nome: "Buco nel barattolo", cosa: "Il colore cola via finché non lo tappa", costo: 1 },
-  { id: "furto", nome: "Furto di colori", cosa: "Spariscono 3 colori", costo: 1 },
+  { id: "furto", nome: "Furto di colori", cosa: "Sparisce metà dei colori", costo: 1 },
   { id: "piccione", nome: "Piccioni", cosa: "Ne arrivano tre: uno sgancia", costo: 2, durata: 8 },
   { id: "incendio", nome: "Incendio", cosa: "Il disegno prende fuoco", costo: 3, durata: 10 },
   { id: "fuga", nome: "Fuga del disegno", cosa: "Gli spuntano le gambe e scappa", costo: 3, durata: 10 },
-  { id: "furtotutto", nome: "Furto totale", cosa: "Resta un solo colore", costo: 3 },
+  { id: "furtotutto", nome: "Furto totale", cosa: "Resta solo il bianco", costo: 3 },
   { id: "fulmine", nome: "Fulmine", cosa: "Addio tavolozza, resta il bianco", costo: 4 }
 ];
 const num = (k, nome, base, min, max, passo = 1, unita = "") => ({ k, nome, base, tipo: "num", min, max, passo, unita });
@@ -26,7 +28,9 @@ export const SEZIONI = [
     num("attesa", "Attesa a inizio parola", 5, 0, 30, 1, "s"),
     num("monete", "Monete a inizio partita", 3, 0, 20),
     num("guadagno", "Monete per parola indovinata", 1, 0, 5),
-    si("bonus", "Una moneta in più a chi è ultimo", 1) ] },
+    si("bonus", "Una moneta in più a chi è ultimo", 1),
+    num("svelti", "Velocità dei piccioni", 3, 1, 5),
+    si("mirino", "Mirino contro i piccioni", 0) ] },
   { titolo: "I singoli dispetti", dispetti: true, voci: DISPETTI.flatMap((d) => [si("on_" + d.id, d.nome, 1), num("costo_" + d.id, "Costo", d.costo, 0, 10), ...(d.durata ? [num("dura_" + d.id, "Durata", d.durata, 3, 60, 1, "s")] : [])]) },
   { titolo: "Altro", voci: [si("pollici", "Pollici su e giù per «Indovinata» e «Passa»", 1), si("oscilla", "In TV la vista gira intorno al disegno", 1), num("volume", "Volume dei suoni in TV", 5, 0, 10)] }
 ];

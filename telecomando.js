@@ -2,18 +2,18 @@
 import { Filo, leggi, salva } from "./rete.js";
 import { chiediCodice } from "./gioco.js";
 import { COLORI } from "./squadre.js";
-import { DISPETTI, SEZIONI, ICONE, ripulisci } from "./opzioni.js";
+import { VERSIONE, DISPETTI, SEZIONI, ICONE, ripulisci } from "./opzioni.js";
 const testo = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const orario = (ms) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 export function avvia(app, codice) {
-  app.className = "tel"; let S = null, visore = false, gioc = [], rete = "cerco", html = "", pagina = "gioco", bozza = null, salvato = 0;
+  app.className = "tel"; let S = null, vecchia = false, visore = false, gioc = [], rete = "cerco", html = "", pagina = "gioco", bozza = null, salvato = 0;
   let io = leggi("giocatore") || { id: Math.random().toString(36).slice(2, 10), nome: "", squadra: null }, provv = null;
   const sveglio = () => navigator.wakeLock?.request("screen").catch(() => {});
   sveglio(); document.addEventListener("visibilitychange", () => !document.hidden && sveglio());
   const cmd = (c, m) => filo.invia({ t: "cmd", c, ...m });
   const ciao = () => { salva("giocatore", io); if (io.nome && io.org !== undefined) filo.invia({ t: "ciao", ...io }); };
-  const filo = new Filo(codice, "tel", { stato: (s) => { rete = s; if (s === "collegato") ciao(); mostra(); }, messaggio: (m) => { if (m.t === "stato") { S = m.S; visore = m.visore; gioc = m.gioc || []; mostra(); } } });
+  const filo = new Filo(codice, "tel", { stato: (s) => { rete = s; if (s === "collegato") ciao(); mostra(); }, messaggio: (m) => { if (m.t === "stato") { S = m.S; vecchia = m.ver !== VERSIONE; visore = m.visore; gioc = m.gioc || []; mostra(); } } });
 
   const dentro = () => io.nome && io.org !== undefined && io.squadra != null && io.squadra < S.O.n;
   const nomeSq = (i) => testo(S.squadre[i].nome), squadre = () => S.squadre.slice(0, S.O.n);
@@ -67,7 +67,7 @@ export function avvia(app, codice) {
     return `<header><button class="indietro" data-a="gioco">‹ Torna al gioco</button></header><h1>Impostazioni</h1><p class="nota">Le vedi solo tu, che organizzi la partita.</p>
       <section class="gruppo">${tasti}</section>
       ${S.fase !== "attesa" ? `<section class="gruppo"><h2>Correggi punti e monete</h2>${squadre().map((s, i) => `<div class="voce doppia" style="--c:${COLORI[i]}"><span class="col">${testo(s.nome)}</span><div class="conta"><button data-c="punto" data-i="${i}" data-d="-1" aria-label="Togli un punto">−</button><b>${s.punti}</b><button data-c="punto" data-i="${i}" data-d="1" aria-label="Aggiungi un punto">+</button></div>${S.O.dispetti ? `<div class="conta"><button data-c="moneta" data-i="${i}" data-d="-1" aria-label="Togli una moneta">−</button><b class="m">${ICONE.moneta}${s.monete}</b><button data-c="moneta" data-i="${i}" data-d="1" aria-label="Aggiungi una moneta">+</button></div>` : ""}</div>`).join("")}</section>` : ""}
-      <section class="gruppo"><h2>Prova i dispetti</h2><p>Gratis e senza limiti, anche contro la tua squadra. Si lanciano mentre qualcuno disegna.</p><div class="prove">${DISPETTI.map((d) => `<button data-a="prova" data-id="${d.id}" ${S.noProva?.[d.id] ? "disabled" : ""}>${ICONE[d.id]}<span>${d.nome}</span></button>`).join("")}</div></section>
+      <section class="gruppo"><h2>Prova i dispetti</h2><p>Gratis e senza limiti, anche contro la tua squadra. Si lanciano mentre qualcuno disegna.</p><div class="prove">${DISPETTI.map((d) => `<button data-a="prova" data-id="${d.id}" ${S.noProva?.[d.id] ? "disabled" : ""}>${ICONE[d.id]}<span>${d.nome}${S.noProva?.[d.id] ? `<small>${S.noProva[d.id]}</small>` : ""}</span></button>`).join("")}</div></section>
       <section class="gruppo"><h2>Nomi delle squadre</h2><div class="nomi">${bozza.nomi.slice(0, bozza.O.n).map((n, i) => `<input data-campo="squadra" data-i="${i}" maxlength="16" style="--c:${COLORI[i]}" aria-label="Nome squadra ${i + 1}" value="${testo(n)}">`).join("")}</div></section>
       ${SEZIONI.map((s) => `<section class="gruppo ${s.dispetti ? "singoli" : ""}"><h2>${s.titolo}</h2>${s.voci.filter((v) => !s.dispetti || v.tipo === "si" || bozza.O["on_" + v.k.split("_")[1]]).map((v) => voce(v.k === "durata" && !bozza.O.parole ? { ...v, nome: "Secondi per turno" } : v)).join("")}</section>`).join("")}
       <section class="gruppo"><button data-a="base">Rimetti i valori di partenza</button>${S.fase !== "attesa" ? `<button class="rischio" data-a="fine">Interrompi la partita</button>` : ""}<button class="filo" data-a="codice">Cambia codice della TV</button></section>
@@ -78,6 +78,7 @@ export function avvia(app, codice) {
     let h;
     if (rete !== "collegato" || !S) h = `<section class="vuoto"><h1>${rete === "nontrovato" ? "Non trovo la TV" : "Mi collego alla TV…"}</h1><p>Codice ${testo(codice)}. ${rete === "nontrovato" ? "Controlla che la pagina della TV sia aperta e che il codice sia lo stesso." : "Ci vogliono pochi secondi."}</p><button data-a="codice">Cambia codice</button></section>`;
     else h = !dentro() || provv ? ingresso() : pagina === "opzioni" ? opzioniPagina() : giocoPagina();
+    if (S && rete === "collegato" && vecchia) h = `<p class="vecchia">La TV e questo telefono hanno versioni diverse del gioco: ricaricate la pagina su tutti e due.</p>` + h;
     const vivo = S && rete === "collegato" && dentro() && !provv && pagina === "gioco" && ["pronto", "gioco", "esito"].includes(S.fase);
     app.classList.toggle("turno", !!vivo); app.style.setProperty("--c", vivo ? COLORI[S.turno % S.O.n] : "#ffd23f");
     if (h === html) return;

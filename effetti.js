@@ -77,13 +77,21 @@ export class Effetti {
         float n1(float x){ float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(h(i), h(i + 1.0), f); }
         float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); float a = h(i.x + i.y * 57.0), b = h(i.x + 1.0 + i.y * 57.0), c = h(i.x + (i.y + 1.0) * 57.0), d = h(i.x + 1.0 + (i.y + 1.0) * 57.0); return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); }
         void main(){
-          float giu = 1.0 - vU.y, fino = uK * 1.75 - 0.55 * n1(vU.x * 9.0) - 0.2 * n1(vU.x * 23.0 + 4.0), b = fino - giu;
-          if (b < 0.0) discard;
-          float m = n2(vU * vec2(5.0, 2.2) + vec2(0.0, uK * 0.6)), z = n2(vU * vec2(16.0, 5.0));
+          // liquame: un velo acquoso che scende in fretta, con rivoli stretti che corrono avanti e grumi trascinati
+          float giu = 1.0 - vU.y, x = vU.x + 0.005 * sin(vU.y * 9.0 + vU.x * 31.0) + 0.0015 * sin(vU.y * 37.0 + vU.x * 60.0);
+          float col = x * 26.0, id = floor(col), cx = fract(col) - 0.5 + 0.3 * (h(id + 3.0) - 0.5), corsa = h(id + 11.0), largo = 0.13 + 0.17 * h(id + 29.0);
+          float testa = uK * (0.75 + 0.75 * corsa) * 1.15, d = testa - giu; // rivolo: più grosso nella goccia in fondo
+          float goccia = 0.75 + 0.75 * smoothstep(0.09, 0.0, d), riv = 1.0 - smoothstep(0.45, 1.0, length(vec2(cx, min(d, 0.0) * 13.0)) / (largo * goccia));
+          float velo = uK * 0.98 - 0.30 * n1(vU.x * 7.0) - 0.10 * n1(vU.x * 23.0 + 4.0) - giu;
+          float scia = vU.y * 3.0 + uK * 2.4, flusso = n2(vec2(x * 34.0, scia)), grumi = n2(vec2(x * 60.0 + 7.0, scia * 7.0)), m = n2(vU * vec2(5.0, 2.2) + vec2(0.0, uK * 0.6));
+          float sp = max(smoothstep(0.0, 0.022, velo) * (0.34 + 0.6 * flusso * flusso + 0.25 * smoothstep(0.05, 0.0, velo)), riv * (0.72 + 0.28 * flusso)); // spessore del liquido
+          if (sp < 0.02) discard;
           float resta = smoothstep(1.0 - uA, 1.0 - uA + 0.18, m * 0.82 + 0.18);
-          vec3 c = mix(vec3(0.86, 0.85, 0.76), vec3(0.55, 0.59, 0.42), smoothstep(0.55, 0.75, m)); c = mix(c, vec3(0.30, 0.29, 0.22), smoothstep(0.80, 0.88, z) * 0.7);
-          c += 0.16 * smoothstep(0.045, 0.0, b); c -= 0.12 * smoothstep(0.02, 0.0, b);
-          gl_FragColor = vec4(c, resta * 0.97);
+          vec3 c = mix(vec3(0.50, 0.47, 0.24), vec3(0.80, 0.79, 0.62), smoothstep(0.35, 0.8, flusso)); c = mix(c, vec3(0.25, 0.25, 0.11), smoothstep(0.72, 0.86, grumi) * 0.85); c = mix(c, vec3(0.90, 0.89, 0.80), smoothstep(0.62, 0.8, n2(vec2(x * 11.0 + 20.0, scia * 1.3))) * 0.6);
+          // riflessi da bagnato: dove lo spessore cambia pendenza
+          vec2 pend = vec2(dFdx(sp), dFdy(sp)) / max(length(fwidth(vU)), 1e-5) * 0.02; vec3 nn = normalize(vec3(-pend, 1.0));
+          c *= 0.72 + 0.4 * nn.y + 0.28 * nn.z; c += vec3(1.0, 1.0, 0.92) * pow(max(0.0, dot(nn, normalize(vec3(-0.35, 0.6, 0.72)))), 26.0) * 0.55;
+          gl_FragColor = vec4(c, resta * clamp(0.52 + 0.68 * sp, 0.0, 0.97) * smoothstep(0.02, 0.14, sp));
           #include <colorspace_fragment>
         }` }));
     // la cornice rossa degli ultimi secondi: solo ai bordi della vista
