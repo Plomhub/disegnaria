@@ -48,6 +48,12 @@ export class Effetti {
           gl_FragColor = vec4(c, resta * 0.97);
           #include <colorspace_fragment>
         }` }));
+    // la cornice rossa degli ultimi secondi: solo ai bordi della vista
+    this.ansia = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, uniforms: { uF: { value: 0 } },
+      vertexShader: "varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `varying vec2 vP; uniform float uF; void main(){ float r = length(vP * vec2(1.0, 1.08)); gl_FragColor = vec4(0.86, 0.05, 0.10, smoothstep(0.80 - 0.08 * uF, 1.30, r) * uF * 0.9);
+        #include <colorspace_fragment>
+      }` })); this.ansia.renderOrder = 55; this.ansia.frustumCulled = false; this.ansia.visible = false; scena.add(this.ansia);
     this.telo.renderOrder = 60; this.telo.frustumCulled = false; this.telo.visible = false; scena.add(this.telo);
   }
   accendi(punti) { this.centri = punti; this.forza = 0; this.fuoco.visible = true; for (const l of this.lingue) l.visible = l.userData.f < punti.length; }
@@ -76,6 +82,7 @@ export class Effetti {
     if (this.saetta.visible) { this.lampo -= dt; this.saetta.visible = this.lampo > 0; this.saetta.scale.setScalar(1); }
     this.telo.visible = this.sporco.a > 0.01 && this.sporco.k > 0; this.telo.material.uniforms.uK.value = this.sporco.k; this.telo.material.uniforms.uA.value = this.sporco.a;
   }
+  cornice(forza, pos, quat) { this.ansia.visible = forza > 0.01; if (!this.ansia.visible) return; this.ansia.material.uniforms.uF.value = forza; this.ansia.quaternion.copy(quat); this.ansia.position.copy(v.set(0, 0, -1).applyQuaternion(quat)).add(pos); }
   // il telo resta incollato allo sguardo
   davanti(pos, quat, largo, alto, lontano = 0.5) { this.telo.quaternion.copy(quat); this.telo.position.copy(v.set(0, 0, -lontano).applyQuaternion(quat)).add(pos); this.telo.scale.set(largo, alto, 1); }
 }

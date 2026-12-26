@@ -4,7 +4,7 @@ import qrcode from "./qrcode.js";
 import { Centro, leggi, salva } from "./rete.js";
 import { Disegno, stanza } from "./tratti.js";
 import { COLORI, NOMI } from "./squadre.js";
-import { DISPETTI, ICONE, ripulisci } from "./opzioni.js";
+import { DISPETTI, ICONE, batticuore, ripulisci } from "./opzioni.js";
 import { Effetti } from "./effetti.js";
 
 const testo = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -16,7 +16,7 @@ const nuova = (v) => { const O = ripulisci(v?.O || leggi("opzioni") || {}); retu
 export function avvia(app) {
   app.className = "tv";
   app.innerHTML = `<canvas id="tela"></canvas><div id="sopra"></div><div id="lampo" aria-live="polite"></div>
-    <div id="colpo"></div><div id="bagliore"></div><button id="pieno">Schermo intero</button>`;
+    <div id="ansia"></div><div id="colpo"></div><div id="bagliore"></div><button id="pieno">Schermo intero</button>`;
   const sopra = app.querySelector("#sopra"), lampo = app.querySelector("#lampo"), pieno = app.querySelector("#pieno");
   pieno.onclick = () => document.documentElement.requestFullscreen?.();
   document.addEventListener("fullscreenchange", () => pieno.hidden = !!document.fullscreenElement);
@@ -67,26 +67,29 @@ export function avvia(app) {
   const centro = new Centro({
     cambio: (c) => { if (c?.ruolo === "visore") { disegno.vuota(); effetti.pulisci(); rotazione.set(0, 0, 0, 0); } stato(); },
     messaggio: (m, c) => {
-      if (c.ruolo === "visore") daVisore(m); else if (m.t === "cmd") comando(m, c.chi);
-      else if (m.t === "ciao" && m.id && m.nome) { c.chi = String(m.id); giocatori[c.chi] = { nome: String(m.nome).slice(0, 14), squadra: Math.min(3, Math.max(0, m.squadra | 0)) }; salva("giocatoriTV", giocatori); stato(); }
+      if (c.ruolo === "visore") daVisore(m); else if (m.t === "cmd") { if (["vista", "dispetto"].includes(m.c) || giocatori[c.chi]?.org) comando(m, c.chi); } // il resto spetta all'organizzatore
+      else if (m.t === "ciao" && m.id && m.nome) { c.chi = String(m.id); giocatori[c.chi] = { nome: String(m.nome).slice(0, 14), squadra: Math.min(3, Math.max(0, m.squadra | 0)), org: !!m.org }; salva("giocatoriTV", giocatori); stato(); }
     }
   });
   // perché un dispetto non si può lanciare adesso (vuoto = si può); monete e limiti di squadra li aggiunge chi chiede
-  function impedimento(id) {
+  function impedimento(id, prova) {
     if (S.fase !== "gioco" || S.punti == null || !S.iniziato) return "Aspettate la parola"; if (S.pausa) return "Partita in pausa";
-    const manca = Math.ceil(S.O.attesa - S.trascorso / 1000); if (manca > 0) return `Tra ${manca} second${manca === 1 ? "o" : "i"}`;
+    const manca = Math.ceil(S.O.attesa - S.trascorso / 1000); if (manca > 0 && !prova) return `Tra ${manca} second${manca === 1 ? "o" : "i"}`;
     if (S.attivi[id]) return "È già in corso"; if (id === "fulmine" && S.fulmine) return "Ha già colpito";
     if (["furto", "furtotutto", "colore"].includes(id) && TUTTI - S.rubati.length <= 1) return "È rimasto un solo colore";
     if (id === "incendio" && !disegno.tratti.size) return "Non c'è ancora niente da bruciare"; return "";
   }
   function stato() {
-    if (uscita) uscita.gain.value = S.O.volume / 5; S.no = Object.fromEntries(DISPETTI.map((d) => [d.id, impedimento(d.id)]));
+    if (uscita) uscita.gain.value = S.O.volume / 5; S.no = Object.fromEntries(DISPETTI.map((d) => [d.id, impedimento(d.id)])); S.noProva = Object.fromEntries(DISPETTI.map((d) => [d.id, impedimento(d.id, true)]));
     centro.invia({ t: "stato", S, visore: centro.quanti("visore") > 0, gioc: presenti() }); salva("partita3", { S, quando: Date.now() }); disegnaSopra();
   }
-  function lanciaDispetto(id, chi) {
-    const g = giocatori[chi], d = DISPETTI.find((x) => x.id === id); if (!g || !d || !S.O.dispetti || !S.O["on_" + id] || g.squadra === sq() || g.squadra >= S.O.n || impedimento(id)) return;
-    const s = S.squadre[g.squadra], costo = S.O["costo_" + id]; if (s.monete < costo || (S.usati[g.squadra] || 0) >= S.O.massimo) return;
-    s.monete -= costo; S.usati[g.squadra] = (S.usati[g.squadra] || 0) + 1; S.ultimo = { id, nome: g.nome, da: g.squadra };
+  function lanciaDispetto(id, chi, prova) { // prova: dall'ingranaggio, gratis e senza limiti
+    const g = giocatori[chi], d = DISPETTI.find((x) => x.id === id); if (!g || !d || g.squadra >= S.O.n || impedimento(id, prova)) return; const s = S.squadre[g.squadra];
+    if (!prova) {
+      const costo = S.O["costo_" + id]; if (!S.O.dispetti || !S.O["on_" + id] || g.squadra === sq() || s.monete < costo || (S.usati[g.squadra] || 0) >= S.O.massimo) return;
+      s.monete -= costo; S.usati[g.squadra] = (S.usati[g.squadra] || 0) + 1;
+    }
+     S.ultimo = { id, nome: g.nome, da: g.squadra };
     const liberi = [...Array(TUTTI).keys()].filter((i) => !S.rubati.includes(i)).sort(() => Math.random() - 0.5);
     if (id === "furto") S.rubati.push(...liberi.slice(0, Math.min(3, liberi.length - 1)));
     else if (id === "furtotutto") S.rubati.push(...liberi.slice(1));
@@ -110,7 +113,7 @@ export function avvia(app) {
       const O = ripulisci(m.O); if (S.fase !== "attesa") O.n = S.O.n; else S.squadre.forEach((s) => { s.monete = O.monete; }); S.O = O; salva("opzioni", O);
       (m.nomi || []).slice(0, 4).forEach((n, i) => { S.squadre[i].nome = String(n).trim().slice(0, 16) || NOMI[i]; }); salva("nomi", S.squadre.map((s) => s.nome));
     }
-    else if (c === "dispetto") lanciaDispetto(m.id, chi);
+    else if (c === "dispetto" || c === "prova") lanciaDispetto(m.id, chi, c === "prova");
     else if (c === "ok" && S.punti != null) { chiudiParola(true); suoni.ok(); }
     else if (c === "passa" && S.punti != null) { chiudiParola(false); suoni.passa(); }
     else if (c === "pausa" && S.fase === "gioco" && S.iniziato) S.pausa = !S.pausa;
@@ -160,7 +163,7 @@ export function avvia(app) {
     let cambia = false; for (const k in S.attivi) if ((S.attivi[k] -= dt) <= 0) { delete S.attivi[k]; cambia = true; }
     const sec = Math.ceil(S.resta / 1000);
     if (sec !== ticPrima || cambia) {
-      ticPrima = sec; if (sec <= 10 && sec > 0) suoni.tic();
+      ticPrima = sec; if (sec <= 3 && sec > 0) suoni.tic();
       if (!sec) { if (S.punti != null) chiudiParola(false, "tempo"); else { S.fase = "esito"; S.iniziato = false; S.motivo = "tempo"; } suoni.fine(); }
       stato();
     }
@@ -181,7 +184,7 @@ export function avvia(app) {
       h = `<section class="ingresso"><div class="passi"><h1>Disegnaria</h1>
         <ol><li class="${t ? "fatto" : ""}"><b>${gioc.length ? `${gioc.length} ${gioc.length === 1 ? "giocatore dentro" : "giocatori dentro"}` : "Inquadrate il QR, tutti"}</b><span>Ognuno mette il suo nome e sceglie la squadra.</span></li>
         <li class="${v ? "fatto" : ""}"><b>${v ? "Visore collegato" : "Nel browser del visore apri"}</b><span>${v ? "Premi «Entra in VR» e indossalo." : `<i>${testo((location.host + location.pathname).replace(/index\.html$/, "").replace(/\/$/, ""))}</i> e inserisci il codice.`}</span></li>
-        <li><b>Dall'ingranaggio sul telefono premi «Inizia»</b><span>${S.O.turni} ${S.O.turni === 1 ? "turno" : "turni"} per squadra, ${S.O.parole ? `${S.O.parole} ${S.O.parole === 1 ? "parola" : "parole"} da ${S.O.durata} secondi` : `${S.O.durata} secondi a turno`}.</span></li></ol>
+        <li><b>L'organizzatore preme «Inizia» dall'ingranaggio</b><span>${S.O.turni} ${S.O.turni === 1 ? "turno" : "turni"} per squadra, ${S.O.parole ? `${S.O.parole} ${S.O.parole === 1 ? "parola" : "parole"} da ${S.O.durata} secondi` : `${S.O.durata} secondi a turno`}.</span></li></ol>
         <div class="rose">${inGioco().map((s, i) => `<div style="--c:${COLORI[i]}"><b>${testo(s.nome)}</b><br>${gioc.filter((g) => g.squadra === i).map((g) => testo(g.nome)).join(", ") || "…"}</div>`).join("")}</div></div>
         <div class="aggancio">${centro.pronto ? `<div class="qr">${qr.createSvgTag({ cellSize: 8, margin: 16, scalable: true })}</div><p>Codice</p><strong>${centro.codice}</strong>` : `<p>Mi collego a internet…</p>`}</div></section>`;
     } else {
@@ -232,7 +235,7 @@ export function avvia(app) {
     if (avatar.dati) { v3.set(0, 0, -1).applyQuaternion(quat.fromArray(avatar.dati.q)); vista.base = Math.atan2(-v3.x, -v3.z); }
     Object.assign(vista, { giro: 0, alto: 0.16, manuale: false });
   }
-  let prima = performance.now();
+  const ansia = app.querySelector("#ansia"); let prima = performance.now(), battito = -1;
   render.setAnimationLoop(() => {
     const ora = performance.now(), dt = Math.min(0.1, (ora - prima) / 1000), k = 1 - Math.exp(-dt * 3); prima = ora;
     disegno.aggiorna(dt);
@@ -261,6 +264,8 @@ export function avvia(app) {
       v3.copy(centroV).sub(cam.position).normalize(); const w = meta.copy(testa.position).sub(cam.position), lungo = w.dot(v3), lato = Math.sqrt(Math.max(0, w.lengthSq() - lungo * lungo));
       mat.opacity = lungo < dist ? Math.min(0.35, Math.max(vola ? 0.3 : 0.04, (lato - 0.15) * 0.8)) : 0.35;
     }
+    const cuore = S.fase === "gioco" && S.iniziato && !S.pausa ? batticuore(S.resta - (Date.now() - ultimo), S.O.allarme) : { forza: 0, battito: -1 }; ansia.style.opacity = cuore.forza;
+    if (cuore.battito !== battito) { battito = cuore.battito; if (battito >= 0) { nota(62, 0, 0.16, 0.9, "sine"); nota(50, 0.2, 0.2, 0.7, "sine"); } }
     effetti.aggiorna(dt); { const alto = 2 * 0.5 * Math.tan(cam.fov * Math.PI / 360) * 1.04; effetti.davanti(cam.position, cam.quaternion, alto * cam.aspect, alto); }
     render.render(scena, cam);
   });

@@ -15,7 +15,8 @@ export const SEZIONI = [
     { k: "n", nome: "Squadre", base: 2, tipo: "scelta", valori: [2, 3, 4], fisso: true },
     { k: "parole", nome: "Parole per turno", base: 3, tipo: "scelta", valori: [1, 2, 3, 4, 5, [0, "A tempo"]] },
     num("durata", "Secondi per parola", 60, 20, 300, 10, "s"),
-    num("turni", "Turni per squadra", 2, 1, 10) ] },
+    num("turni", "Turni per squadra", 2, 1, 10),
+    num("allarme", "Batticuore negli ultimi", 10, 0, 30, 1, "s") ] },
   { titolo: "Punti", voci: [num("p0", "Parola facile", 1, 1, 10), num("p1", "Parola media", 2, 1, 10), num("p2", "Parola difficile", 3, 1, 10)] },
   { titolo: "Colore", voci: [num("pieno", "Metri di tratto con un pieno", 6.7, 1, 50, 1, "m"), num("immersioni", "Immersioni per il pieno", 4, 1, 10)] },
   { titolo: "Dispetti", voci: [
@@ -29,6 +30,13 @@ export const SEZIONI = [
   { titolo: "Altro", voci: [si("pollici", "Pollici su e giù per «Indovinata» e «Passa»", 1), si("oscilla", "In TV la vista gira intorno al disegno", 1), num("volume", "Volume dei suoni in TV", 5, 0, 10)] }
 ];
 const VOCI = SEZIONI.flatMap((s) => s.voci);
+// Il batticuore degli ultimi secondi: forza della cornice rossa (0-1) e numero del battito.
+// Accelera da 1 a 2,2 battiti al secondo: più veloce darebbe fastidio agli occhi.
+export function batticuore(resta, allarme) {
+  const s = resta / 1000; if (!allarme || s <= 0 || s > allarme) return { forza: 0, battito: -1 };
+  const u = allarme - s, k = u / allarme, fase = u + 0.6 * u * u / allarme, b = fase % 1, colpo = Math.exp(-5 * b) + 0.55 * (b > 0.22 ? Math.exp(-6 * (b - 0.22)) : 0);
+  return { forza: Math.min(1, (0.4 + 0.6 * k) * (0.3 + 0.7 * colpo)), battito: Math.floor(fase) };
+}
 // accetta solo valori validi; quello che manca prende il valore di partenza
 export function ripulisci(o = {}) {
   const r = {};
